@@ -1,4 +1,4 @@
-import { winProbability, pairCote, winPoints, BADGES } from '/scoring.js';
+import { winProbability, pairCote, winPoints, lossPoints, BADGES } from '/scoring.js';
 import { mascot, badgeIcon } from '/art.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -192,7 +192,7 @@ function board({ c, me, body, reload }) {
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}</div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong> ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(p.badges.length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}
-    <details class="card"><summary>Comment sont comptés les points ?</summary><div class="stack"><p>Une victoire rapporte de 10 à 50 points : plus l’adversaire est favori d’après les cotes FFBaD, plus elle vaut cher. À cotes égales, elle vaut 30 points.</p><p>Une défaite rapporte 5 points, ou 10 si vous prenez un set. En double et en mixte, la cote d’une paire est la moyenne des deux joueurs, et chacun reçoit les points.</p><p>À partir du 3e match entre les mêmes joueurs en 7 jours, les points sont divisés par deux.</p></div></details>`;
+    <p><a href="#/points">Comment sont comptés les points ?</a></p>`;
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
 }
 
@@ -401,6 +401,33 @@ function infos() {
 }
 
 // ---------- Navigation ----------
+/** Règles du jeu. Les chiffres viennent des mêmes fonctions que le calcul réel. */
+function points() {
+  const pct = (p) => `${Math.round(p * 100)} %`;
+  const rows = [[-300, '300 de moins que vous'], [-100, '100 de moins'], [0, 'La même que vous'], [100, '100 de plus'], [300, '300 de plus'], [600, '600 de plus']]
+    .map(([gap, label]) => { const p = winProbability(1000, 1000 + gap); return `<tr><td>${label}</td><td class="n">${pct(p)}</td><td class="n"><b>+${winPoints(p)}</b></td></tr>`; }).join('');
+  main.innerHTML = `<div class="hero"><div class="stack"><h1>Comment gagne-t-on des points ?</h1><p>Battez plus fort que vous, ça rapporte gros. Et même en perdant, on ne repart jamais les mains vides.</p></div>${mascot(1, { crown: true })}</div>
+    <section class="card stack"><h2>Si vous gagnez : de ${winPoints(1)} à ${winPoints(0)} points</h2><p>Avant le match, le site compare les cotes FFBaD des deux camps et estime vos chances. Moins vous étiez favori, plus la victoire rapporte.</p>
+      <table><thead><tr><th>Cote de l’adversaire</th><th class="n">Vos chances</th><th class="n">Victoire</th></tr></thead><tbody>${rows}</tbody></table></section>
+    <section class="card stack"><h2>Si vous perdez : ${lossPoints(false)} ou ${lossPoints(true)} points</h2><p>${lossPoints(false)} points pour avoir joué, ${lossPoints(true)} si vous avez pris un set. On ne perd jamais de points.</p></section>
+    <form class="card stack" id="sim"><h2>Faites le test</h2><div class="grid2"><label>Ma cote<input name="a" type="number" inputmode="numeric" min="400" max="4000" value="1000" required></label><label>Cote de l’adversaire<input name="b" type="number" inputmode="numeric" min="400" max="4000" value="1200" required></label></div>
+      <div class="court"><p class="odds" aria-live="polite"></p></div></form>
+    <section class="card stack"><h2>En double et en mixte</h2><p>La cote d’une paire est la moyenne des deux joueurs, dans la discipline jouée. Chaque joueur de la paire reçoit tous les points, ils ne sont pas partagés.</p></section>
+    <section class="card stack"><h2>Toujours les mêmes ?</h2><p>À partir du 3e match entre les mêmes joueurs, dans la même discipline et en moins de 7 jours, les points sont divisés par deux, pour les gagnants comme pour les perdants. Variez les adversaires !</p></section>
+    <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. La saison commence le 1er septembre. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même. Les titres suivent les points de cette même période.</p>
+      <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min} points</td></tr>`).join('')}</tbody></table></section>
+    <section class="stack"><h2>Les badges à décrocher</h2><p>Ils ne donnent pas de points, juste la gloire. Une fois gagnés, ils restent d’une saison à l’autre.</p>${badgeList(BADGES, [])}</section>
+    <section class="card stack"><h2>D’où viennent les chances ?</h2><p>La FFBaD indique qu’un écart de 100 points de cote donne 61 % de chances de gagner au mieux classé. Smashboard en déduit une courbe pour les autres écarts : c’est une estimation, pas la formule officielle. Les cotes utilisées sont celles du jour où le match est déclaré. Les points Smashboard ne changent rien à votre vrai classement.</p></section>`;
+  const form = $('#sim'), show = () => {
+    if (!form.checkValidity()) { $('.odds', form).textContent = 'Une cote va de 400 à 4000.'; return; }
+    const p = winProbability(Number(form.a.value), Number(form.b.value));
+    $('.odds', form).innerHTML = `<strong>${pct(p)} de chances de gagner</strong><span>Victoire : +${winPoints(p)}</span><span>Défaite : +${lossPoints(false)}, ou +${lossPoints(true)} avec un set</span>`;
+  };
+  form.addEventListener('input', show);
+  form.addEventListener('submit', (e) => e.preventDefault());
+  show();
+}
+
 async function route() {
   const [page, id, tab, arg] = location.hash.replace(/^#\/?/, '').split('/');
   $('#nav').innerHTML = '';
@@ -409,6 +436,7 @@ async function route() {
     else if (page === 'rejoindre') await joinLink(id);
     else if (page === 'creer') create();
     else if (page === 'infos') infos();
+    else if (page === 'points') points();
     else await home();
   } catch (e) { main.innerHTML = `<div class="card stack"><h1>Impossible d’afficher la page</h1><p>${esc(e.message)}</p><div><a class="btn" href="#/">Revenir à l’accueil</a></div></div>`; }
 }

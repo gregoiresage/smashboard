@@ -160,6 +160,26 @@ test('parcours complet', async (t) => {
   assert.ok((await bob('GET', `/clubs/${id}`)).matches.find((m) => m.id === m2).prob_a < 0.5, 'recalcul à la correction');
   await bob('DELETE', `/clubs/${id}/matches/${m2}`);
 
+  // chaque match garde les cotes de ses joueurs : on peut tout recalculer
+  const kept = (await db.execute('SELECT * FROM matches ORDER BY id')).rows;
+  assert.ok(kept.length >= 2);
+  for (const m of kept) {
+    const c = JSON.parse(m.cotes)[m.disc.toLowerCase()], half = c.length / 2;
+    assert.ok(Math.abs(r.winProbability(r.pairCote(c.slice(0, half)), r.pairCote(c.slice(half))) - m.prob_a) < 1e-9);
+  }
+  // match d'avant : cotes retrouvées si elles n'ont pas changé, laissées vides sinon
+  const last = kept.at(-1);
+  await db.execute(`UPDATE matches SET cotes=NULL WHERE id=${last.id}`);
+  await db.execute(`UPDATE players SET at_s=1,at_d=1,at_m=1 WHERE id IN (${last.a1},${last.b1})`);
+  await db.execute(`UPDATE players SET cote_s=cote_s+7 WHERE id=${last.a1}`);
+  const again = async () => { await createApp({ client: db, clubsApi, ffbad }); return (await db.execute(`SELECT cotes FROM matches WHERE id=${last.id}`)).rows[0].cotes; };
+  assert.equal(await again(), null, 'cote changée depuis : inconnue');
+  const [ca, cb] = JSON.parse(last.cotes).s;
+  await db.execute(`UPDATE players SET cote_s=${ca} WHERE id=${last.a1}`);
+  await db.execute(`UPDATE players SET cote_s=${cb} WHERE id=${last.b1}`);
+  const [found, stored] = [JSON.parse(await again())?.s, JSON.parse(last.cotes).s];
+  assert.deepEqual(found, stored, 'cotes retrouvées');
+
   // code FFBaD du club
   assert.equal((await ana('PATCH', `/clubs/${id}`, { ffbad_code: 'AB13' })).status, 403);
   assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code: 'ab13-29' })).status, 200);

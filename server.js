@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, club_id INTEGER NOT 
 CREATE TABLE IF NOT EXISTS players(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, gender TEXT NOT NULL CHECK(gender IN ('F','H')), licence TEXT, cote_s INTEGER NOT NULL, cote_d INTEGER NOT NULL, cote_m INTEGER NOT NULL, verified INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, cote_at INTEGER NOT NULL, at_s INTEGER, at_d INTEGER, at_m INTEGER, ffbad_id TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS players_club ON players(club_id);
-CREATE TABLE IF NOT EXISTS matches(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), disc TEXT NOT NULL CHECK(disc IN ('S','D','M')), a1 INTEGER NOT NULL REFERENCES players(id), a2 INTEGER REFERENCES players(id), b1 INTEGER NOT NULL REFERENCES players(id), b2 INTEGER REFERENCES players(id), sets TEXT NOT NULL, target INTEGER NOT NULL, winner TEXT NOT NULL, prob_a REAL NOT NULL, author TEXT NOT NULL, session TEXT NOT NULL, played_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS matches(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), disc TEXT NOT NULL CHECK(disc IN ('S','D','M')), a1 INTEGER NOT NULL REFERENCES players(id), a2 INTEGER REFERENCES players(id), b1 INTEGER NOT NULL REFERENCES players(id), b2 INTEGER REFERENCES players(id), sets TEXT NOT NULL, target INTEGER NOT NULL, winner TEXT NOT NULL, prob_a REAL NOT NULL, author TEXT NOT NULL, session TEXT NOT NULL, played_at INTEGER NOT NULL, created_at INTEGER NOT NULL, cotes TEXT);
 CREATE INDEX IF NOT EXISTS matches_club ON matches(club_id);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, contact TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
 `;
@@ -72,12 +72,24 @@ async function checkPassword(pw, stored) {
 }
 
 /** Base : `url` désigne Turso (libsql://…) ou un fichier local (file:…). */
+/**
+ * Cotes des joueurs d'un match, dans l'ordre a1, a2, b1, b2 : { s: [...], d: [...], m: [...] }, null si inconnue.
+ * Gardées avec le match pour pouvoir tout recalculer si les règles changent.
+ * `before` : ne garder que les cotes connues à cette date ; sinon, celle de la discipline jouée est toujours gardée.
+ */
+function snapshot(A, B, disc, before) {
+  return Object.fromEntries(['s', 'd', 'm'].map((k) => [k, [...A, ...B].map((p) => {
+    const at = p['at_' + k] ?? p.cote_at;
+    return (before ? at && at <= before : at || k === disc.toLowerCase()) ? p['cote_' + k] : null;
+  })]));
+}
+
 export async function createApp({ url = 'file:data/smashboard.db', authToken, client, clubsApi = publicClubs, ffbad = myffbad, production = false } = {}) {
   if (!client && url === 'file:data/smashboard.db') mkdirSync('data', { recursive: true });
   const db = client || createClient({ url, authToken });
   await db.executeMultiple(SCHEMA);
   // Bases plus anciennes : on ajoute les colonnes manquantes, sans toucher aux données.
-  for (const [table, col, type] of [['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['players', 'ffbad_id', 'TEXT'], ['clubs', 'ffbad_code', 'TEXT'], ['clubs', 'ffbad_num', 'TEXT'], ['clubs', 'roster_at', 'INTEGER'], ['roster', 'category', 'TEXT']]) {
+  for (const [table, col, type] of [['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['players', 'ffbad_id', 'TEXT'], ['clubs', 'ffbad_code', 'TEXT'], ['clubs', 'ffbad_num', 'TEXT'], ['clubs', 'roster_at', 'INTEGER'], ['roster', 'category', 'TEXT'], ['matches', 'cotes', 'TEXT']]) {
     const have = (await db.execute(`PRAGMA table_info(${table})`)).rows.map((r) => r.name);
     if (!have.includes(col)) await db.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
   }
@@ -89,6 +101,22 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const run = async (sql, ...args) => Number((await db.execute({ sql, args })).lastInsertRowid ?? 0);
   // Tout ou rien, en un seul envoi : Turso coupe les transactions interactives après 5 s.
   const batch = (list) => db.batch(list.map(([sql, ...args]) => ({ sql, args })), 'write');
+
+  // Matchs d'avant la conservation des cotes : on les retrouve si elles n'ont pas changé depuis,
+  // c'est-à-dire si elles sont antérieures au match et redonnent exactement ses chances de gagner.
+  const bare = await all('SELECT * FROM matches WHERE cotes IS NULL');
+  if (bare.length) {
+    const byId = new Map((await all('SELECT * FROM players')).map((p) => [p.id, p])), found = [];
+    for (const m of bare) {
+      const [A, B] = [[m.a1, m.a2], [m.b1, m.b2]].map((ids) => ids.filter(Boolean).map((id) => byId.get(id)));
+      const snap = snapshot(A, B, m.disc, m.created_at), k = m.disc.toLowerCase();
+      if (snap[k].includes(null)) continue;
+      const p = rules.winProbability(rules.pairCote(snap[k].slice(0, A.length)), rules.pairCote(snap[k].slice(A.length)));
+      if (Math.abs(p - m.prob_a) < 1e-9) found.push(['UPDATE matches SET cotes=? WHERE id=?', JSON.stringify(snap), m.id]);
+    }
+    if (found.length) await batch(found);
+    console.log(`Cotes retrouvées pour ${found.length} ancien(s) match(s) sur ${bare.length}.`);
+  }
 
   ffbad.useMemory?.({
     load: async () => (await one("SELECT value FROM meta WHERE key='ffbad_action'"))?.value,
@@ -162,6 +190,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const shapeMatch = (m) => ({
     id: m.id, disc: m.disc, a: [m.a1, m.a2].filter(Boolean), b: [m.b1, m.b2].filter(Boolean), sets: JSON.parse(m.sets),
     target: m.target, winner: m.winner, prob_a: m.prob_a, author: m.author, session: m.session, played_at: m.played_at,
+    cotes: m.cotes && JSON.parse(m.cotes),
   });
 
   function periodStart(period) {
@@ -235,8 +264,9 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       p[col] = value;
     }
     const same = old && !updates.length && old.disc === disc && [old.a1, old.a2, old.b1, old.b2].filter(Boolean).join() === ids.join();
+    const cotes = same ? old.cotes : JSON.stringify(snapshot(A, B, disc));
     const prob = same ? old.prob_a : rules.winProbability(rules.pairCote(A.map((p) => p[col])), rules.pairCote(B.map((p) => p[col])));
-    return { row: [disc, A[0].id, A[1]?.id ?? null, B[0].id, B[1]?.id ?? null, JSON.stringify(body.sets), target, winner, prob, played], updates };
+    return { row: [disc, A[0].id, A[1]?.id ?? null, B[0].id, B[1]?.id ?? null, JSON.stringify(body.sets), target, winner, prob, played, cotes], updates };
   }
 
   // [méthode, motif, accès, traitement] — accès : null, 'member' ou 'admin' du club dont l'id ouvre le chemin
@@ -405,7 +435,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
           verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, licence: p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
           stats: rules.playerStats(p.id, shown), badges: rules.playerStats(p.id, scored).badges,
         })),
-        matches: scored.slice(-200).reverse().map(({ session: by, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token })),
+        matches: scored.slice(-200).reverse().map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token })),
         messages,
       };
     }],
@@ -503,7 +533,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const club = await getClub(params[0]);
       const author = (await getPlayer(body.me, club.id)) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
       const { row, updates } = await readMatch(club, body, session);
-      const [saved] = await batch([['INSERT INTO matches(disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,club_id,author,session,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      const [saved] = await batch([['INSERT INTO matches(disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,cotes,club_id,author,session,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         ...row, club.id, author.name, session.token, Date.now()], ...updates]);
       return { id: Number(saved.lastInsertRowid) };
     }],
@@ -511,7 +541,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['PATCH', /^\/api\/clubs\/(\d+)\/matches\/(\d+)$/, 'member', async ({ params, body, session }) => {
       const old = await editable(params, session);
       const { row, updates } = await readMatch(await getClub(params[0]), body, session, old);
-      await batch([['UPDATE matches SET disc=?,a1=?,a2=?,b1=?,b2=?,sets=?,target=?,winner=?,prob_a=?,played_at=? WHERE id=?', ...row, old.id], ...updates]);
+      await batch([['UPDATE matches SET disc=?,a1=?,a2=?,b1=?,b2=?,sets=?,target=?,winner=?,prob_a=?,played_at=?,cotes=? WHERE id=?', ...row, old.id], ...updates]);
       return { id: old.id };
     }],
 
