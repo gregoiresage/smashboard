@@ -49,9 +49,10 @@ summary { cursor: pointer; font-weight: 600; } details[open] > summary { margin-
 .tabs a[aria-current] { color: #fff; background: var(--hero); }
 .seg { display: inline-flex; flex-wrap: wrap; gap: .4rem; }
 .seg button { padding: .3rem .9rem; } .seg .disc { margin-right: .4rem; vertical-align: -.16em; }
-@media (max-width: 720px) { .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; } .seg button { padding: .3rem .2rem; } .discs button { display: flex; flex-direction: column; align-items: center; gap: .15rem; padding: .45rem .3rem; } .seg .disc { margin: 0; } }
+.tight { display: none; }
+@media (max-width: 880px) { .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; } .seg button { padding: .3rem .2rem; } .discs button { display: flex; flex-direction: column; align-items: center; gap: .15rem; padding: .45rem .3rem; } .seg .disc { margin: 0; } }
 /* téléphone : l'icône seule, le nom reste lu par les lecteurs d'écran */
-@media (max-width: 480px) { .discs button { position: relative; justify-content: center; min-height: 2.9rem; } .discs .disc { height: 1.6rem; width: auto; } .discs span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 480px) { .wide { display: none; } .tight { display: inline; } .discs button { position: relative; justify-content: center; min-height: 2.9rem; } .discs .disc { height: 1.6rem; width: auto; } .discs span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
  .seg button[aria-pressed=true] { background: var(--hero); color: #fff; box-shadow: 0 4px 0 #2d2599; }
 
 .podium { background: var(--court); color: #fff; border-radius: 26px; padding: 1.4rem 1rem 0; display: grid; grid-template-columns: 1fr 1.15fr 1fr; align-items: end; gap: .5rem; overflow: hidden; }

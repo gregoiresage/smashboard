@@ -88,6 +88,15 @@ function snapshot(A, B, disc, before) {
   })]));
 }
 
+/** Début d'une période, à l'heure de Paris. Un match est daté à minuit UTC de son jour : on compare des jours, pas des heures. */
+export function periodStart(period, now = Date.now()) {
+  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now).split('-').map(Number);
+  if (period === 'all') return 0;
+  if (period === 'week') return Date.UTC(y, m - 1, d - (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7); // lundi
+  if (period === 'month') return Date.UTC(y, m - 1, 1);
+  return Date.UTC(y - (m < 9 ? 1 : 0), 8, 1); // saison : 1er septembre
+}
+
 export async function createApp({ url = 'file:data/smashboard.db', authToken, client, clubsApi = publicClubs, ffbad = myffbad, production = false, superPassword = '' } = {}) {
   if (!client && url === 'file:data/smashboard.db') mkdirSync('data', { recursive: true });
   const db = client || createClient({ url, authToken });
@@ -195,13 +204,6 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     target: m.target, winner: m.winner, prob_a: m.prob_a, author: m.author, session: m.session, played_at: m.played_at,
     cotes: m.cotes && JSON.parse(m.cotes),
   });
-
-  function periodStart(period) {
-    const now = new Date();
-    if (period === 'month') return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-    if (period === 'all') return 0;
-    return new Date(now.getFullYear() - (now.getMonth() < 8 ? 1 : 0), 8, 1).getTime(); // saison : 1er septembre
-  }
 
   // Compte les actions par clé. Pour les codes et mots de passe, seuls les échecs comptent :
   // tout un club partage souvent le même wifi.

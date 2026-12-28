@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@libsql/client';
-import { createApp } from '../server.js';
+import { createApp, periodStart } from '../server.js';
 import { minorOf, readArray, toRanking } from '../ffbad.js';
 import * as r from '../scoring.js';
 
@@ -10,6 +10,18 @@ test('probabilité et points', () => {
   assert.ok(Math.abs(r.winProbability(1100, 1000) - 0.61) < 1e-9);
   assert.equal(r.winPoints(0.5), 30);
   assert.deepEqual([1, 0.8, 0.5, 0.25, 0.1, 0.01, 0].map(r.winPoints), [15, 19, 30, 60, 150, 150, 150], 'proportionnels, plafonnés');
+});
+
+test('périodes à l’heure de Paris', () => {
+  const start = (period, now) => new Date(periodStart(period, Date.parse(now))).toISOString().slice(0, 16);
+  assert.equal(start('week', '2026-12-29T10:00Z'), '2026-12-28T00:00', 'mardi');
+  assert.equal(start('week', '2026-12-28T00:30Z'), '2026-12-28T00:00', 'lundi');
+  assert.equal(start('week', '2027-01-03T22:30Z'), '2026-12-28T00:00', 'dimanche 23 h 30, année suivante');
+  assert.equal(start('week', '2027-01-03T23:30Z'), '2027-01-04T00:00', 'lundi 0 h 30 à Paris');
+  assert.equal(start('week', '2026-07-05T22:30Z'), '2026-07-06T00:00', 'heure d’été');
+  assert.equal(start('month', '2026-08-31T22:30Z'), '2026-09-01T00:00');
+  assert.deepEqual([start('season', '2026-08-31T21:30Z'), start('season', '2026-08-31T22:30Z')], ['2025-09-01T00:00', '2026-09-01T00:00']);
+  assert.equal(periodStart('all'), 0);
 });
 
 test('scores de sets', () => {
