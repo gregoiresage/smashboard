@@ -150,6 +150,10 @@ test('parcours complet', async (t) => {
   assert.equal(view.matches[0].session, undefined, 'session jamais exposée');
   assert.ok(view.players.find((p) => p.id === lea).badges.some((b) => b.id === 'geant' && b.level === 1));
   assert.ok(view.players.find((p) => p.id === lea).stats.points > 40);
+  const seasonOf = async (q) => (({ stats, season }) => [stats.points, season])((await bob('GET', `/clubs/${id}?${q}`)).players.find((p) => p.id === lea));
+  const [total, title] = await seasonOf('period=season');
+  assert.equal(title, total);
+  assert.deepEqual(await seasonOf('period=season&disc=M'), [0, total], 'titre indépendant du filtre');
   assert.equal((await ana('PATCH', `/clubs/${id}/matches/${mid}`, { ...match, sets: [[10, 15], [12, 15]] })).status, 200);
   // sets de 15 seulement, sauf pour corriger un ancien match en 21
   assert.equal((await ana('POST', `/clubs/${id}/matches`, { ...match, target: 21, sets: [[21, 10], [21, 12]] })).status, 400);

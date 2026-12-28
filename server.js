@@ -528,12 +528,13 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const scored = rules.scoreMatches(matches.map(shapeMatch));
       const disc = query.get('disc'), from = periodStart(query.get('period'));
       const shown = scored.filter((m) => m.played_at >= from && (!disc || m.disc === disc));
+      const season = scored.filter((m) => m.played_at >= periodStart('season')); // les titres ne dépendent pas des filtres
       return {
         ...base, code: club.code, ffbad_code: club.ffbad_code, ffbad_num: club.ffbad_num,
         players: players.map((p) => ({
           id: p.id, name: p.name, gender: p.gender, cote_s: p.cote_s, cote_d: p.cote_d, cote_m: p.cote_m,
           verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, licence: p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
-          stats: rules.playerStats(p.id, shown), badges: rules.playerStats(p.id, scored).badges,
+          stats: rules.playerStats(p.id, shown), season: rules.playerStats(p.id, season).points, badges: rules.playerStats(p.id, scored).badges,
         })),
         matches: scored.slice(-200).reverse().map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token })),
         messages,

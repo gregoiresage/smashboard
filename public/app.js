@@ -17,7 +17,8 @@ const niceCode = (c) => c.slice(0, 4) + '-' + c.slice(4);
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
 $('#brand').insertAdjacentHTML('afterbegin', mascot(1));
-const LEVELS = [[600, 'Légende du gymnase'], [300, 'Canon à smashs'], [150, 'Machine à lobs'], [50, 'Terreur du filet'], [0, 'Volant tout neuf']];
+// Repère : 2 séances par semaine et 2 ou 3 matchs par séance, une victoire sur deux, font environ 4 800 points par saison.
+const LEVELS = [[5000, 'Légende du gymnase'], [2500, 'Canon à smashs'], [1000, 'Machine à lobs'], [250, 'Terreur du filet'], [0, 'Volant tout neuf']];
 const level = (points) => LEVELS.find(([min]) => points >= min)[1];
 const howOf = (b, n) => b.how.replace('#', n).replace(/\b1 fois /, 'une fois ');
 const won = (badges) => badges.filter((b) => b.level);
@@ -241,7 +242,7 @@ function player({ c, me, byId, body, reload }, pid) {
   const p = byId.get(Number(pid));
   if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
   const ms = c.matches.filter((m) => [...m.a, ...m.b].includes(p.id));
-  body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.stats.points)}</p></div><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${showCote(p, 's')}</b>simple</span><span><b>${showCote(p, 'd')}</b>double</span><span><b>${showCote(p, 'm')}</b>mixte</span></div>
+  body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${showCote(p, 's')}</b>simple</span><span><b>${showCote(p, 'd')}</b>double</span><span><b>${showCote(p, 'm')}</b>mixte</span></div>
       <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? `Licence ${esc(p.licence)}, <a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">voir sur MyFFBaD</a>.` : ''} Points et victoires : période choisie dans le classement.</p></div></div>
     <section class="stack"><h2>Badges : ${won(p.badges).length} sur ${BADGES.length}</h2>${badgeList(p.badges)}</section>
     ${ms.length ? `<section class="card"><h2>Derniers matchs</h2>${matchList(ms.slice(0, 20), c, byId)}</section>` : ''}
@@ -442,8 +443,8 @@ function points() {
       <div class="court"><p class="odds" aria-live="polite"></p></div></form>
     <section class="card stack"><h2>En double et en mixte</h2><p>La cote d’une paire est la moyenne des deux joueurs, dans la discipline jouée. Chaque joueur de la paire reçoit tous les points, ils ne sont pas partagés.</p></section>
     <section class="card stack"><h2>Toujours les mêmes ?</h2><p>À partir du 3e match entre les mêmes joueurs, dans la même discipline et en moins de 7 jours, les points sont divisés par deux, pour les gagnants comme pour les perdants. Variez les adversaires !</p></section>
-    <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. La saison commence le 1er septembre. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même. Les titres suivent les points de cette même période.</p>
-      <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min} points</td></tr>`).join('')}</tbody></table></section>
+    <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. La saison commence le 1er septembre. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même. </p><p>Votre titre, lui, suit tous vos points de la saison, simple, double et mixte réunis. Il repart de zéro le 1er septembre. Pour devenir une légende, comptez une saison entière à deux séances par semaine et 2 ou 3 matchs par séance, ou de sacrés exploits.</p>
+      <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min.toLocaleString('fr-FR')} points</td></tr>`).join('')}</tbody></table></section>
     <section class="stack"><h2>Les badges à décrocher</h2><p>Ils ne donnent pas de points, juste la gloire. Tous vos matchs comptent, d’une saison à l’autre.</p><p>Quand une règle donne quatre nombres, le badge a quatre paliers : bronze, argent, or et diamant. Pour les semaines de suite, une semaine où personne du club ne joue ne casse pas votre série.</p>${badgeRules()}</section>
     <section class="card stack"><h2>D’où viennent les chances ?</h2><p>La FFBaD indique qu’un écart de 100 points de cote donne 61 % de chances de gagner au mieux classé. Smashboard en déduit une courbe pour les autres écarts : c’est une estimation, pas la formule officielle. Les cotes utilisées sont celles du jour où le match est déclaré. Les points Smashboard ne changent rien à votre vrai classement.</p></section>`;
   const form = $('#sim'), show = () => {
