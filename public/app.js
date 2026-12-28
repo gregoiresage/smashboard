@@ -11,7 +11,8 @@ const fmtDate = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric',
 const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
 /** Les cotes officielles changent dans la nuit de mercredi à jeudi : une cote plus ancienne est à vérifier. */
 const lastUpdate = () => { const d = new Date(); d.setHours(6, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 3) % 7)); return d > Date.now() ? d - 7 * 864e5 : +d; };
-const ffbadLink = (name) => `https://www.myffbad.fr/recherche/joueur?${new URLSearchParams({ search: name })}`;
+/** Fiche MyFFBaD du joueur ; la recherche par nom s'il n'est pas relié. */
+const ffbadLink = (p) => (p.licence ? `https://www.myffbad.fr/joueur/${encodeURIComponent(p.licence)}` : `https://www.myffbad.fr/recherche/joueur?${new URLSearchParams({ search: p.name })}`);
 const niceCode = (c) => c.slice(0, 4) + '-' + c.slice(4);
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
@@ -56,8 +57,6 @@ const cotesFields = (p = {}) => `
   <div class="grid3">${['s', 'd', 'm'].map((k) => `<label>${DISC[k.toUpperCase()]}<input name="cote_${k}" type="number" inputmode="numeric" min="400" max="4000" placeholder="400" value="${esc(p['cote_' + k])}"></label>`).join('')}</div>
   <p class="soft small">Vos cotes figurent sur <a href="https://www.myffbad.fr/recherche/joueur" target="_blank" rel="noopener">MyFFBaD</a>. Une case vide prend votre cote la plus basse, ou 400 si vous n’en avez aucune.</p>`;
 
-const licenceField = (name = '') => `<label>Numéro de licence<input name="licence" inputmode="numeric" pattern="[0-9 ]{6,14}" autocomplete="off"><small>${name ? 'Laissez vide pour ne rien changer.' : 'Facultatif.'}</small></label>
-  <p class="small"><a data-find href="${esc(ffbadLink(name))}" target="_blank" rel="noopener noreferrer">Trouver la licence et les cotes sur MyFFBaD</a></p>`;
 const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const seriesOf = (p) => esc(p.series.map((s) => s || 'NC').join(' / '));
 /** Page du club sur MyFFBaD ; la recherche par sigle tant que son numéro n'est pas connu. */
@@ -89,8 +88,6 @@ async function bindFinder(c, pick, { known = false } = {}) {
 const addFromFfbad = (clubId, p, player_id) => api('POST', `/clubs/${clubId}/ffbad/players`, { ffbad_id: p.ffbad_id, player_id });
 const showCote = (p, k) => (p['at_' + k] ? p['cote_' + k] : '?');
 
-/** Le lien MyFFBaD suit le nom en cours de saisie. */
-const followName = (form) => $('[name=name]', form).addEventListener('input', (e) => { $('[data-find]', form).href = ffbadLink(e.target.value.trim()); });
 
 // ---------- Accueil ----------
 async function home() {
@@ -179,9 +176,8 @@ function whoAmI(c) {
   main.innerHTML = `<div class="stack"><h1>C’est qui, la future légende ?</h1><p class="soft">${esc(c.name)}. Cet appareil s’en souviendra.</p></div>
     <div class="grid2"><form id="pick" class="card stack"><h2>Je suis déjà dans la liste</h2><label>Mon nom<select name="p" required><option value="">Choisir</option>${list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="primary">C’est moi</button></form>
     <div class="card stack"><div class="stack" id="find"><h2>Je n’y suis pas</h2>${finder(c, 'C’est moi')}</div>
-    <details><summary>Je ne suis pas dans cette liste</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label>${licenceField()}${cotesFields()}<p class="error" role="alert"></p><button>M’ajouter au club</button></form></details></div></div>`;
+    <details><summary>Je ne suis pas dans cette liste</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label>${cotesFields()}<p class="error" role="alert"></p><button>M’ajouter au club</button></form></details></div></div>`;
   bindFinder(c, async (p) => { const { id } = await addFromFfbad(c.id, p); setMe(c.id, id); route(); }, { known: true });
-  followName($('#add'));
   onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); route(); });
   onSubmit($('#add'), async (f) => { const { id } = await api('POST', `/clubs/${c.id}/players`, f); setMe(c.id, id); route(); });
 }
@@ -212,9 +208,8 @@ function matches({ c, byId, body }) {
 function players({ c, body }) {
   body.innerHTML = `<div class="card"><table><thead><tr><th>Joueur</th><th class="n">Simple</th><th class="n">Double</th><th class="n">Mixte</th><th class="opt">Cotes</th></tr></thead><tbody>
     ${c.players.filter((p) => p.active).map((p) => `<tr><td><a href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id)}${esc(p.name)}</a>${minorTag(p)}</td><td class="n">${showCote(p, 's')}</td><td class="n">${showCote(p, 'd')}</td><td class="n">${showCote(p, 'm')}</td><td class="opt small soft">${Math.max(p.at_s, p.at_d, p.at_m) ? `${p.verified ? 'Vérifiées' : 'Déclarées'} le ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}` : 'Lues au premier match'}</td></tr>`).join('')}</tbody></table></div>
-    <section class="card stack" id="find"><h2>Ajouter un joueur</h2>${finder(c, 'Ajouter')}<details><summary>Il n’est pas dans cette liste</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60"></label>${licenceField()}${cotesFields()}<p class="error" role="alert"></p><button>Ajouter le joueur</button></form></details></section>`;
+    <section class="card stack" id="find"><h2>Ajouter un joueur</h2>${finder(c, 'Ajouter')}<details><summary>Il n’est pas dans cette liste</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60"></label>${cotesFields()}<p class="error" role="alert"></p><button>Ajouter le joueur</button></form></details></section>`;
   bindFinder(c, async (p) => { const r = await addFromFfbad(c.id, p); toast(`${r.name} est dans la liste.`); route(); });
-  followName($('#add'));
   onSubmit($('#add'), async (f) => { await api('POST', `/clubs/${c.id}/players`, f); toast(`${f.name} est dans la liste.`); route(); });
 }
 
@@ -223,11 +218,11 @@ function player({ c, me, byId, body, reload }, pid) {
   if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
   const ms = c.matches.filter((m) => [...m.a, ...m.b].includes(p.id));
   body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.stats.points)}</p></div><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${showCote(p, 's')}</b>simple</span><span><b>${showCote(p, 'd')}</b>double</span><span><b>${showCote(p, 'm')}</b>mixte</span></div>
-      <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? 'Relié à MyFFBaD.' : ''} Points et victoires : période choisie dans le classement.</p></div></div>
+      <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? `Licence ${esc(p.licence)}, <a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">voir sur MyFFBaD</a>.` : ''} Points et victoires : période choisie dans le classement.</p></div></div>
     <section class="stack"><h2>Badges : ${p.badges.length} sur ${BADGES.length}</h2>${badgeList(BADGES, p.badges)}</section>
     ${ms.length ? `<section class="card"><h2>Derniers matchs</h2>${matchList(ms.slice(0, 20), c, byId)}</section>` : ''}
     ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.name)}</section>` : ''}
-    ${p.active && (p === me || c.admin) ? `<details class="card"><summary>Modifier les cotes ou la licence</summary><form id="edit" class="stack">${licenceField(p.name)}${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
+    ${p.active && (p === me || c.admin) ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
     <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
   if ($('#find')) bindFinder(c, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); });
   if ($('#edit')) onSubmit($('#edit'), async (f) => { await api('PATCH', `/clubs/${c.id}/players/${p.id}`, f); toast('Cotes enregistrées. Elles comptent pour les prochains matchs.'); await reload(); });
@@ -269,7 +264,7 @@ function matchForm({ c, me, byId, body }, mid) {
     list.forEach(read);
     const row = (i) => {
       const p = byId.get(i), busy = reading.has(i), never = !p[at] && typed[key(i)] == null, late = !old && !busy && !p.read && p[at] < lastUpdate() && typed[key(i)] == null;
-      return `<li>${mascot(i)}<span><strong>${esc(p.name)}</strong><br><span class="small ${late ? 'late' : 'soft'}">${busy ? 'Lecture sur MyFFBaD…' : late ? (never ? 'Cote à indiquer' : `À vérifier, date du ${fmtDate(p[at])}`) : old ? 'Cote actuelle' : p.read ? 'Lue sur MyFFBaD' : 'À jour'}</span>${p.active ? `<br><a class="small" href="${esc(ffbadLink(p.name))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : ''}</span>
+      return `<li>${mascot(i)}<span><strong>${esc(p.name)}</strong><br><span class="small ${late ? 'late' : 'soft'}">${busy ? 'Lecture sur MyFFBaD…' : late ? (never ? 'Cote à indiquer' : `À vérifier, date du ${fmtDate(p[at])}`) : old ? 'Cote actuelle' : p.read ? 'Lue sur MyFFBaD' : 'À jour'}</span>${p.active ? `<br><a class="small" href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : ''}</span>
         <span class="edit"><input type="number" inputmode="numeric" min="400" max="4000" data-c="${i}" aria-label="Cote de ${esc(p.name)}" required ${busy ? 'disabled' : ''} value="${never ? '' : coteOf(i)}">${late && !never ? `<button type="button" data-ok="${i}">Toujours bonne</button>` : ''}</span></li>`;
     };
     $('#cotes').innerHTML = !list.length ? '' : `<div class="stack"><div><h2>Cotes en ${DISC[disc].toLowerCase()}</h2><p class="soft small">${old ? 'Changez une cote seulement si elle était fausse : les points du match seront recalculés.' : 'Lues sur MyFFBaD pour les joueurs reliés, à vérifier pour les autres.'}</p></div><ul class="list cotes">${list.map(row).join('')}</ul></div>`;
@@ -393,13 +388,13 @@ function infos() {
       <p>Pour une question sur le site : <a href="https://github.com/gregoiresage/smashboard/issues" target="_blank" rel="noopener">page du projet sur GitHub</a>. Cette page est publique : n’y écrivez aucune information personnelle.</p></section>
     <section class="card stack"><h2>Hébergement</h2><p>Site : Render Services, Inc., 525 Brannan Street, Suite 300, San Francisco, CA 94107, États-Unis. Téléphone : +1 415-319-8186.</p><p>Base de données : <a href="https://turso.tech" target="_blank" rel="noopener">Turso</a>, qui fait partie de Supabase.</p></section>
     <section class="card stack"><h2>Données enregistrées</h2><ul>
-      <li>Joueurs : nom, tableau (femme ou homme), cotes et, s’il a été renseigné, numéro de licence.</li>
+      <li>Joueurs : nom, tableau (femme ou homme), cotes et, si le joueur est relié à MyFFBaD, numéro de licence.</li>
       <li>Matchs : joueurs, score, date et nom de la personne qui a déclaré le match.</li>
       <li>Messages au créateur : nom, e-mail ou téléphone, et texte.</li></ul>
       <p>Si le créateur a indiqué le code FFBaD du club, le site garde aussi la liste de ses joueurs publiée sur MyFFBaD (nom, sexe, licence, classement, catégorie d’âge), pour pouvoir les ajouter. Elle est visible par toute personne qui a le code du club, sans les licences. La catégorie d’âge sert à signaler les mineurs. Cette liste est effacée si ce code FFBaD est retiré ou si le club est supprimé.</p>
       <p>Les noms, sexes, licences et cotes peuvent être lus sur les pages publiques de <a href="https://www.myffbad.fr" target="_blank" rel="noopener">MyFFBaD</a> : à la création du club, quand le créateur resynchronise la liste, quand on ajoute un joueur, puis quand il joue un match. Le site ne reprend ni les e-mails, ni les téléphones, ni les photos.</p>
       <p>Elles servent uniquement à faire fonctionner le leaderboard du club. Le site ne contient ni publicité ni mesure d’audience.</p></section>
-    <section class="card stack"><h2>Qui les voit</h2><p>Les noms, cotes et résultats sont visibles par toute personne qui a le code du club. Les messages ne sont affichés qu’au créateur. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site a un accès technique à la base.</p>
+    <section class="card stack"><h2>Qui les voit</h2><p>Les noms, licences, cotes et résultats des joueurs ajoutés sont visibles par toute personne qui a le code du club. Les messages ne sont affichés qu’au créateur. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site a un accès technique à la base.</p>
       <p>Render et Turso traitent ces données pour héberger le site. Ce sont des sociétés étrangères : des données peuvent être traitées hors de l’Union européenne.</p></section>
     <section class="card stack"><h2>Durée et suppression</h2><p>Les données restent jusqu’à leur suppression. Un joueur, ou ses parents s’il est mineur, peut demander au créateur du club de le consulter, le corriger ou le retirer : son nom et sa licence sont alors effacés, et ses matchs restent sous « Ancien joueur ».</p>
       <p>Pour écrire au créateur sans avoir le code, ouvrez la page du club depuis la recherche. Le créateur peut aussi supprimer le club et toutes ses données dans les réglages. Une sauvegarde technique peut subsister environ un jour.</p>

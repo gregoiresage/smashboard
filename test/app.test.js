@@ -73,6 +73,12 @@ test('parcours complet', async (t) => {
   const q2 = await yann('POST', '/clubs', { name: 'Club Robot', city: 'Vannes', postcode: '56000', ffbad_code: 'ROB56', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
   const at = `/clubs/${q2.id}`;
   assert.equal((await stranger('GET', at + '/ffbad/roster')).status, 401);
+  // nom saisi à la main : relié tout seul, sans tenir compte des accents ni de l'ordre
+  await yann('GET', at + '/ffbad/roster');
+  const typed = await yann('POST', at + '/players', { name: 'test zoe', gender: 'F', cote_s: 800, licence: '99999999' });
+  const auto = (await yann('GET', at)).players.find((p) => p.id === typed.id);
+  assert.deepEqual([auto.licence, auto.linked, auto.at_s], ['07000070', true, 0]);
+  assert.equal((await yann('DELETE', `${at}/players/${typed.id}`)).status, 200);
   const listed = await yann('GET', at + '/ffbad/roster');
   assert.deepEqual([listed.players.map((p) => p.name), !!listed.at, 'licence' in listed.players[0]], [['Luc TEST', 'Zoé TEST'], true, false]);
   assert.equal((await yann('POST', at + '/ffbad/players', { ffbad_id: '99' })).status, 404, 'hors du club');
@@ -83,6 +89,7 @@ test('parcours complet', async (t) => {
   const guest = device();
   await guest('POST', '/join', { code: (await yann('GET', at)).code });
   assert.equal((await guest('POST', at + '/ffbad/sync')).status, 403);
+  assert.ok(!(await stranger('GET', at)).players, 'rien sans le code');
   assert.equal((await yann('POST', at + '/ffbad/sync')).status, 200);
   assert.equal((await guest('GET', at + '/ffbad/roster')).players.length, 3, 'liste resynchronisée');
   const gone = people.splice(0);
@@ -90,7 +97,7 @@ test('parcours complet', async (t) => {
   assert.equal((await yann('GET', at + '/ffbad/roster')).players.length, 3, 'une réponse vide n’efface rien');
   people.push(...gone);
   let sheet = (await yann('GET', at)).players.find((p) => p.id === zoe.id);
-  assert.deepEqual([sheet.name, sheet.cote_s, sheet.cote_d, sheet.cote_m, sheet.linked, sheet.licence], ['Zoé TEST', 1000, 900, 900, true, undefined]);
+  assert.deepEqual([sheet.name, sheet.cote_s, sheet.cote_d, sheet.cote_m, sheet.linked, sheet.licence], ['Zoé TEST', 1000, 900, 900, true, '07000070']);
   assert.deepEqual((await yann('GET', at + '/ffbad/roster')).players.map((p) => p.known), [false, false, true]);
   assert.equal((await yann('POST', at + '/ffbad/import', { ids: ['70', '71', '99'] })).added, 1);
   assert.deepEqual((await yann('GET', at + '/ffbad/roster')).players.map((p) => p.minor), [null, 'maybe', 'yes']);
@@ -156,13 +163,9 @@ test('parcours complet', async (t) => {
   const twin = await stranger('POST', '/clubs', { ...form, siren: undefined, name: 'Autre nom', city: 'Brest', postcode: '29200', ffbad_code: 'AB13-29' });
   assert.deepEqual([twin.status, twin.club_id], [409, id], 'même code : même club');
 
-  // licence
-  const edit = { gender: 'F', cote_s: 1500, licence: '01 234 567' };
-  assert.equal((await ana('PATCH', `/clubs/${id}/players/${anaId}`, edit)).status, 200);
-  assert.equal((await ana('POST', `/clubs/${id}/players`, { name: 'Double', gender: 'F', licence: '01234567' })).status, 409);
-  assert.equal((await ana('POST', `/clubs/${id}/players`, { name: 'Faux', gender: 'F', licence: 'abc' })).status, 400);
-  await ana('PATCH', `/clubs/${id}/players/${anaId}`, { ...edit, licence: '' });
-  assert.equal((await db.execute(`SELECT licence FROM players WHERE id=${anaId}`)).rows[0].licence, '01234567', 'vide : inchangée');
+  // la licence ne se saisit pas
+  await ana('PATCH', `/clubs/${id}/players/${anaId}`, { gender: 'F', cote_s: 1500, licence: '01234567' });
+  assert.equal((await db.execute(`SELECT licence FROM players WHERE id=${anaId}`)).rows[0].licence, null, 'licence envoyée : ignorée');
 
   await stranger('POST', `/clubs/${id}/contact`, { name: 'Zoé', contact: 'zoe@example.org', message: 'Le code ?' });
   assert.equal((await ana('GET', `/clubs/${id}`)).messages.length, 0);
