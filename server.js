@@ -11,6 +11,7 @@ import { minorOf } from './ffbad.js';
 
 const scrypt = promisify(scryptCb);
 const DAY = 864e5;
+const NO_MINOR = 'Les joueurs mineurs ne peuvent pas être ajoutés.';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS clubs(id INTEGER PRIMARY KEY, siren TEXT UNIQUE, name TEXT NOT NULL, city TEXT NOT NULL, postcode TEXT NOT NULL, key TEXT NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE, admin_pass TEXT NOT NULL, created_at INTEGER NOT NULL, ffbad_code TEXT, ffbad_num TEXT, roster_at INTEGER);
@@ -543,6 +544,8 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['POST', /^\/api\/clubs\/(\d+)\/players$/, 'member', async ({ params, body, session }) => {
       const name = str(body.name, 'Nom', 60, 2);
       if (await nameTaken(params[0], name)) fail(409, 'Ce nom est déjà dans la liste.');
+      const sameName = (await all('SELECT name,category FROM roster WHERE club_id=?', params[0])).filter((p) => nameKey(p.name) === nameKey(name));
+      if (sameName.length && sameName.every((p) => minorOf(p.category) === 'yes')) fail(403, NO_MINOR);
       // seul le créateur fixe des cotes
       const id = await run(...addPlayer(params[0], name, profile(session.admin ? body : { gender: body.gender }), session.admin));
       await linkByName(params[0]);
@@ -561,6 +564,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       id ??= (await one('SELECT id FROM players WHERE club_id=? AND active=1 AND licence IS NULL AND lower(name)=lower(?)', clubId, found.name))?.id;
       if (id) await run('UPDATE players SET licence=?,ffbad_id=?,gender=? WHERE id=?', licence, found.ffbad_id, found.gender, id);
       else {
+        if (minorOf(found.category) === 'yes') fail(403, NO_MINOR);
         id = await run('INSERT INTO players(club_id,name,gender,licence,ffbad_id,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,400,400,400,1,0)', clubId, found.name, found.gender, licence, found.ffbad_id);
       }
       let cotes = true; // si la lecture échoue, elles seront lues au premier match
@@ -606,6 +610,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         if (known.some((k) => k.licence === p.licence)) continue;
         const same = known.find((k) => !k.licence && k.name.toLowerCase() === p.name.toLowerCase());
         if (same) { same.licence = p.licence; queries.push(['UPDATE players SET licence=?,ffbad_id=?,gender=? WHERE id=?', p.licence, p.ffbad_id, p.gender, same.id]); }
+        else if (minorOf(p.category) === 'yes') continue; // un mineur n'est jamais ajouté
         // cote_at 0 : cotes pas encore lues, elles le seront au premier match
         else queries.push(['INSERT INTO players(club_id,name,gender,licence,ffbad_id,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,400,400,400,1,0)', clubId, p.name, p.gender, p.licence, p.ffbad_id]);
       }

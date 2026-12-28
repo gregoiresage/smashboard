@@ -30,7 +30,7 @@ test('parcours complet', async (t) => {
   const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, city: 'BREST', postcode: '29200', name: { 222222222: 'Club Jumeau', 333333333: 'Club Robot', 444444444: 'Autre nom' }[s] || 'BAD TEST' }) };
   let ffbadDown = true;
   const ffbad = { searchClubs: async () => { if (ffbadDown) throw new Error('en panne (voulu)'); return [{ ffbad_id: '9', ffbad_code: 'TST29', name: 'CLUB FFBAD', city: 'QUIMPER', postcode: '29000' }]; } };
-  const people = [{ ffbad_id: '70', licence: '07000070', name: 'Zoé TEST', gender: 'F', club: 'TST29', club_id: '9', category: 'Cad1', series: ['D9', null, null] }, { ffbad_id: '71', licence: '07000071', name: 'Luc TEST', gender: 'H', club: 'TST29', club_id: '9', category: 'Jun2', series: ['D9', 'D9', 'D9'] }];
+  const people = [{ ffbad_id: '70', licence: '07000070', name: 'Zoé TEST', gender: 'F', club: 'TST29', club_id: '9', category: 'Sen', series: ['D9', null, null] }, { ffbad_id: '71', licence: '07000071', name: 'Luc TEST', gender: 'H', club: 'TST29', club_id: '9', category: 'Jun2', series: ['D9', 'D9', 'D9'] }];
   let official = { date: new Date().toISOString().slice(0, 10), s: 1000, d: null, m: 900 };
   ffbad.searchPlayers = async (q) => people.filter((p) => p.licence === q || p.name.includes(q));
   ffbad.clubPlayers = async () => people;
@@ -85,6 +85,7 @@ test('parcours complet', async (t) => {
   assert.equal((await yann('POST', at + '/ffbad/players', { ffbad_id: '99' })).status, 404, 'hors du club');
   const zoe = await yann('POST', at + '/ffbad/players', { ffbad_id: '70' });
   assert.equal((await yann('POST', at + '/ffbad/players', { ffbad_id: '70' })).id, zoe.id, 'pas de doublon');
+  people[0].category = 'Cad1'; // déjà dans le club : elle y reste
   people.push({ ffbad_id: '72', licence: '07000072', name: 'Eva TEST', gender: 'F', club: 'TST29', series: [null, null, null] });
   assert.equal((await yann('GET', at + '/ffbad/roster')).players.length, 2, 'liste gardée');
   const guest = device();
@@ -106,6 +107,15 @@ test('parcours complet', async (t) => {
   assert.equal((await yann('GET', at)).ffbad_num, '9', 'numéro lu avec la liste');
   await db.execute('UPDATE roster SET category=NULL');
   assert.equal((await yann('GET', at + '/ffbad/roster')).players[2].minor, 'yes', 'ancienne liste relue');
+  // un mineur ne peut être ajouté d'aucune façon, même par le créateur
+  await db.execute("UPDATE roster SET category='Min2' WHERE ffbad_id='72'");
+  const count = async () => (await yann('GET', at)).players.length, before72 = await count();
+  assert.equal((await yann('POST', at + '/ffbad/players', { ffbad_id: '72' })).status, 403);
+  assert.equal((await guest('POST', at + '/ffbad/players', { ffbad_id: '72' })).status, 403);
+  assert.equal((await yann('POST', at + '/ffbad/import', { ids: ['72'] })).added, 0);
+  assert.equal((await yann('POST', at + '/players', { name: 'test éva', gender: 'F' })).status, 403, 'nom saisi à la main');
+  assert.equal(await count(), before72);
+  assert.equal((await yann('POST', at + '/ffbad/players', { ffbad_id: '70' })).id, zoe.id, 'fiche existante gardée');
   const luc = (await yann('GET', at)).players.find((p) => p.name === 'Luc TEST');
   assert.equal(luc.at_s, 0, 'cotes pas encore lues');
   const game = { me: q2.player_id, disc: 'S', a: [q2.player_id], b: [luc.id], sets: [[15, 1], [15, 1]], played_at: new Date().toISOString().slice(0, 10) };

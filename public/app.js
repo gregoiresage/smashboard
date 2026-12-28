@@ -89,20 +89,22 @@ const minorTag = (p) => (p.minor === 'yes' ? ' <span class="minor">Mineur</span>
 const finder = (c, action, name = '') => (c.ffbad_code
   ? `<div class="stack finder"><label>Chercher dans la liste du club<input type="search" maxlength="60" autocomplete="off" value="${esc(name)}" placeholder="Prénom ou nom"></label><p class="soft small" aria-live="polite">Chargement de la liste du club…</p><p class="error" role="alert"></p><ul class="list roster" data-action="${action}"></ul></div>`
   : `<p class="soft">La liste du club n’est pas disponible : il manque son code FFBaD. ${c.admin ? `<a href="#/club/${c.id}/reglages">L’ajouter dans les réglages</a>` : 'Le créateur peut l’ajouter dans les réglages.'}</p>`);
-async function bindFinder(c, pick, { known = false } = {}) {
+async function bindFinder(c, pick, { known = false, link = false } = {}) {
   const root = $('.finder'); if (!root) return;
   const input = $('input', root), info = $('p', root), error = $('.error', root), out = $('ul', root);
   let list;
   try { ({ players: list } = await api('GET', `/clubs/${c.id}/ffbad/roster`)); } catch (e) { info.textContent = ''; error.textContent = e.message; return; }
   const show = () => {
     const words = plain(input.value).split(/\s+/).filter(Boolean), found = list.filter((p) => words.every((w) => plain(p.name).includes(w)));
-    info.textContent = found.length ? plural(found.length, 'joueur') : 'Personne à ce nom dans la liste du club.';
-    out.innerHTML = found.map((p) => `<li class="row between"><span><strong>${esc(p.name)}</strong>${minorTag(p)}<br><span class="small soft">${seriesOf(p)}</span></span>${p.known && !known ? '<span class="small soft">Déjà ajouté</span>' : `<button type="button" data-hit="${esc(p.ffbad_id)}">${out.dataset.action}</button>`}</li>`).join('');
+    // un mineur ne peut pas être ajouté ; relier une fiche qui existe déjà reste possible
+    const barred = (p) => p.minor === 'yes' && !p.known && !link;
+    info.textContent = found.length ? plural(found.length, 'joueur') + (found.some(barred) ? '. Les joueurs mineurs ne peuvent pas être ajoutés.' : '') : 'Personne à ce nom dans la liste du club.';
+    out.innerHTML = found.map((p) => `<li class="row between"><span><strong>${esc(p.name)}</strong>${minorTag(p)}<br><span class="small soft">${seriesOf(p)}</span></span>${p.known && !known ? '<span class="small soft">Déjà ajouté</span>' : `<button type="button" ${barred(p) ? 'disabled' : `data-hit="${esc(p.ffbad_id)}"`}>${out.dataset.action}</button>`}</li>`).join('');
   };
   input.addEventListener('input', show);
   out.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-hit]'); if (!b) return;
-    const lock = (on) => { $$('button', out).forEach((x) => (x.disabled = on)); input.disabled = on; };
+    const lock = (on) => { $$('[data-hit]', out).forEach((x) => (x.disabled = on)); input.disabled = on; };
     lock(true); b.textContent = 'Un instant…'; error.textContent = '';
     try { await pick(list.find((p) => p.ffbad_id === b.dataset.hit)); } catch (x) { error.textContent = x.message; b.textContent = out.dataset.action; lock(false); }
   });
@@ -251,7 +253,7 @@ function player({ c, me, byId, body, reload }, pid) {
     ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.name)}</section>` : ''}
     ${p.active && c.admin ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
     <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
-  if ($('#find')) bindFinder(c, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); });
+  if ($('#find')) bindFinder(c, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); }, { link: true });
   if ($('#edit')) onSubmit($('#edit'), async (f) => { await api('PATCH', `/clubs/${c.id}/players/${p.id}`, f); toast('Cotes enregistrées. Elles comptent pour les prochains matchs.'); await reload(); });
   onClick('#switch', () => { setMe(c.id, null); location.hash = `#/club/${c.id}`; });
   onClick('#del', async () => { if (!confirm(`Retirer ${p.name} ? Ses matchs restent, sans son nom. C’est définitif.`)) return; await api('DELETE', `/clubs/${c.id}/players/${p.id}`); location.hash = `#/club/${c.id}/joueurs`; });
@@ -395,9 +397,9 @@ function settings({ c, body, reload }) {
     const n = (k) => list.filter((p) => p.minor === k).length;
     const ages = [n('yes') && plural(n('yes'), 'mineur'), n('maybe') && `${plural(n('maybe'), 'junior')} de moins de 19 ans, donc peut-être mineur${n('maybe') > 1 ? 's' : ''}`].filter(Boolean);
     if (ages.length) $('#rosterInfo').textContent += ` À noter : ${ages.join(' et ')}.`;
-    $('#rosterList').innerHTML = left.length ? `<form class="stack"><h3>En ajouter plusieurs</h3><p class="soft small">Prévenez les joueurs, et les parents des mineurs. Les cotes seront lues au premier match de chacun.</p><div class="row"><button type="button" data-all="1">Tout cocher</button><button type="button" data-all="">Tout décocher</button></div>
-      <ul class="list roster">${left.map((p) => `<li><label><input type="checkbox" value="${esc(p.ffbad_id)}"><span>${esc(p.name)} <span class="small soft">${seriesOf(p)}</span>${minorTag(p)}</span></label></li>`).join('')}</ul><p class="error" role="alert"></p><button class="primary">Ajouter les joueurs cochés</button></form>` : '';
-    onClick('[data-all]', (x) => $$('.roster input').forEach((i) => (i.checked = !!x.dataset.all)));
+    $('#rosterList').innerHTML = left.length ? `<form class="stack"><h3>En ajouter plusieurs</h3><p class="soft small">Les joueurs mineurs ne peuvent pas être ajoutés. Prévenez les joueurs, et les parents des juniors qui n’ont pas encore 18 ans. Les cotes seront lues au premier match de chacun.</p><div class="row"><button type="button" data-all="1">Tout cocher</button><button type="button" data-all="">Tout décocher</button></div>
+      <ul class="list roster">${left.map((p) => `<li><label><input type="checkbox" value="${esc(p.ffbad_id)}" ${p.minor === 'yes' ? 'disabled' : ''}><span>${esc(p.name)} <span class="small soft">${seriesOf(p)}</span>${minorTag(p)}</span></label></li>`).join('')}</ul><p class="error" role="alert"></p><button class="primary">Ajouter les joueurs cochés</button></form>` : '';
+    onClick('[data-all]', (x) => $$('.roster input:enabled').forEach((i) => (i.checked = !!x.dataset.all)));
     if (left.length) onSubmit($('#rosterList form'), async () => {
       const r = await api('POST', `/clubs/${c.id}/ffbad/import`, { ids: $$('.roster input:checked').map((i) => i.value) });
       toast(`${plural(r.added, 'joueur')} ajouté${r.added > 1 ? 's' : ''}.`); await reload();
@@ -420,7 +422,7 @@ function infos() {
       <li>Joueurs : nom, tableau (femme ou homme), cotes et, si le joueur est relié à MyFFBaD, numéro de licence.</li>
       <li>Matchs : joueurs, score, date et nom de la personne qui a déclaré le match.</li>
       <li>Messages au créateur et demandes de mot de passe perdu : nom, e-mail ou téléphone, et texte.</li></ul>
-      <p>Si le créateur a indiqué le code FFBaD du club, le site garde aussi la liste de ses joueurs publiée sur MyFFBaD (nom, sexe, licence, classement, catégorie d’âge), pour pouvoir les ajouter. Elle est visible par toute personne qui a le code du club, sans les licences. La catégorie d’âge sert à signaler les mineurs. Cette liste est effacée si ce code FFBaD est retiré ou si le club est supprimé.</p>
+      <p>Si le créateur a indiqué le code FFBaD du club, le site garde aussi la liste de ses joueurs publiée sur MyFFBaD (nom, sexe, licence, classement, catégorie d’âge), pour pouvoir les ajouter. Elle est visible par toute personne qui a le code du club, sans les licences. La catégorie d’âge sert à signaler les mineurs et à empêcher leur ajout. Cette liste est effacée si ce code FFBaD est retiré ou si le club est supprimé.</p>
       <p>Les noms, sexes, licences et cotes peuvent être lus sur les pages publiques de <a href="https://www.myffbad.fr" target="_blank" rel="noopener">MyFFBaD</a> : à la création du club, quand le créateur resynchronise la liste, quand on ajoute un joueur, puis quand il joue un match. Le site ne reprend ni les e-mails, ni les téléphones, ni les photos.</p>
       <p>Elles servent uniquement à faire fonctionner le leaderboard du club. Le site ne contient ni publicité ni mesure d’audience.</p></section>
     <section class="card stack"><h2>Qui les voit</h2><p>Les noms, licences, cotes et résultats des joueurs ajoutés sont visibles par toute personne qui a le code du club. Les messages ne sont affichés qu’au créateur. Les demandes de mot de passe perdu ne sont affichées qu’à l’éditeur du site. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site voit la liste des clubs, peut réinitialiser l’accès créateur d’un club ou supprimer un club, et a un accès technique à la base.</p>
