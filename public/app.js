@@ -1,5 +1,6 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, validSet } from '/scoring.js';
 import { mascot, badgeIcon, discIcon, podiumIcon } from '/art.js';
+import { podiumImage, shareImage } from '/podium.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -208,6 +209,14 @@ function whoAmI(c) {
   onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); route(); });
 }
 
+/** Nom daté de la période choisie, pour une image qu'on regardera plus tard : « Semaine du 28 décembre 2026 ». */
+function periodName({ season }) {
+  const now = Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' }));
+  if (view.period === 'week') return `Semaine du ${seasonDay(now - (new Date(now).getUTCDay() + 6) % 7 * 864e5)}`;
+  if (view.period === 'month') return new Date(now).toLocaleDateString('fr-FR', { timeZone: 'UTC', month: 'long', year: 'numeric' }).replace(/^./, (x) => x.toUpperCase());
+  if (view.period === 'season') return `Saison ${[...new Set([season.from, season.last].map((t) => new Date(t).getUTCFullYear()))].join('-')}`;
+  return 'Depuis le début';
+}
 /** Choix de la période et de la discipline, communs au classement et aux matchs. */
 const seg = (key, opts) => `<div class="seg ${key === 'disc' ? 'discs' : ''}" role="group">${opts.map(([v, l, short]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${view[key] === v}">${key === 'disc' ? `${discIcon(v)}<span>${l}</span>` : short ? `<span class="wide">${l}</span><span class="tight">${short}</span>` : l}</button>`).join('')}</div>`;
 /** « Saison du 1er septembre 2026 au 30 juin 2027 », sous les boutons, quand ce filtre est choisi. */
@@ -221,11 +230,16 @@ function board({ c, me, body, reload }) {
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
   const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
   body.innerHTML = `${filters(c)}
-    ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}</div>` : ''}
+    ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}</div><div class="more"><button type="button" id="share">Partager le podium</button></div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong> ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}
     <p><a href="#/points">Comment sont comptés les points ?</a></p>`;
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
+  onClick('#share', async () => {
+    const subtitle = `${periodName(c)}, ${view.disc ? DISC[view.disc].toLowerCase() : 'toutes disciplines'}`;
+    const image = await podiumImage({ club: c.name, subtitle, site: location.host, places: ranked.slice(0, 3).map((p) => ({ id: p.id, name: p.name, points: p.stats.points, rank: p.rank, label: nth(p) })) });
+    if (await shareImage(image, 'podium-smashboard.png', `Le podium de ${c.name} : ${subtitle}`) === 'saved') toast('Image du podium téléchargée.');
+  });
 }
 
 /** Réactions d'un match : celles reçues, puis le bouton qui ouvre le choix et montre qui a réagi. */
@@ -501,7 +515,7 @@ function infos() {
       <p>Si le créateur a indiqué le code FFBaD du club, le site garde aussi la liste de ses joueurs publiée sur MyFFBaD (nom, sexe, licence, classement, catégorie d’âge), pour pouvoir les ajouter. Elle est visible par toute personne qui a le code du club, sans les licences. La catégorie d’âge sert à signaler les mineurs et à empêcher leur ajout. Cette liste est effacée si le club est supprimé.</p>
       <p>Les noms, sexes, licences et cotes peuvent être lus sur les pages publiques de <a href="https://www.myffbad.fr" target="_blank" rel="noopener">MyFFBaD</a> : à la création du club, quand le créateur resynchronise la liste, quand on ajoute un joueur, puis quand il joue un match. Le site ne reprend ni les e-mails, ni les téléphones, ni les photos.</p>
       <p>Elles servent uniquement à faire fonctionner le leaderboard du club. Le site ne contient ni publicité ni mesure d’audience.</p></section>
-    <section class="card stack"><h2>Qui les voit</h2><p>Les noms, cotes et résultats des joueurs ajoutés sont visibles par toute personne qui a le code du club. Le numéro de licence n’est pas affiché, mais il figure dans l’adresse du lien vers la fiche MyFFBaD du joueur. Les messages ne sont affichés qu’au créateur. Les demandes de mot de passe perdu ne sont affichées qu’à l’éditeur du site. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site voit la liste des clubs, peut réinitialiser l’accès créateur d’un club ou supprimer un club, et a un accès technique à la base.</p>
+    <section class="card stack"><h2>Qui les voit</h2><p>Les noms, cotes et résultats des joueurs ajoutés sont visibles par toute personne qui a le code du club. Le numéro de licence n’est pas affiché, mais il figure dans l’adresse du lien vers la fiche MyFFBaD du joueur. Un membre peut partager une image du podium, avec le nom et les points des trois premiers : elle est créée sur son appareil, et le site n’en garde pas de copie. Les messages ne sont affichés qu’au créateur. Les demandes de mot de passe perdu ne sont affichées qu’à l’éditeur du site. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site voit la liste des clubs, peut réinitialiser l’accès créateur d’un club ou supprimer un club, et a un accès technique à la base.</p>
       <p>Render et Turso traitent ces données pour héberger le site. Ce sont des sociétés étrangères : des données peuvent être traitées hors de l’Union européenne.</p></section>
     <section class="card stack"><h2>Durée et suppression</h2><p>Les données restent jusqu’à leur suppression. Un joueur, ou ses parents s’il est mineur, peut demander au créateur du club de le consulter, le corriger ou le retirer : son nom et sa licence sont alors effacés, et ses matchs restent sous « Ancien joueur ».</p>
       <p>Pour écrire au créateur sans avoir le code, ouvrez la page du club depuis la recherche. Le créateur peut aussi supprimer le club et toutes ses données dans les réglages. Une sauvegarde technique peut subsister environ un jour.</p>
