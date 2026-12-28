@@ -128,9 +128,10 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
 
   const getClub = async (id) => (await one('SELECT * FROM clubs WHERE id=?', id)) || fail(404, 'Ce club n’a pas de leaderboard.');
   const getPlayer = (id, clubId) => one('SELECT * FROM players WHERE id=? AND club_id=? AND active=1', Number(id) || 0, clubId);
-  const addPlayer = (clubId, name, p, admin) =>
+  /** Fiche du créateur du club. Les autres joueurs viennent toujours de la liste MyFFBaD du club. */
+  const addPlayer = (clubId, name, p) =>
     ['INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,?,?,?)',
-      clubId, name, p.gender, p.s, p.d, p.m, admin ? 1 : 0, admin ? Date.now() : 0]; // cote_at 0 : cotes inconnues
+      clubId, name, p.gender, p.s, p.d, p.m, 1, Date.now()];
   /** Lit les cotes officielles d'un joueur et renvoie la requête qui met sa fiche à jour. */
   async function officialUpdate(playerId, ref) {
     const r = await ffbad.ranking(ref);
@@ -140,9 +141,9 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     return ['UPDATE players SET ffbad_id=?,cote_s=?,cote_d=?,cote_m=?,verified=1,cote_at=?,at_s=NULL,at_d=NULL,at_m=NULL WHERE id=?',
       ref.ffbad_id, r?.s || low, r?.d || low, r?.m || low, at, playerId];
   }
-  const offline = (e) => { if (e.status) throw e; console.error('joueurs :', e.message); fail(502, 'MyFFBaD ne répond pas. Réessayez plus tard ou saisissez à la main.'); };
+  const offline = (e) => { if (e.status) throw e; console.error('joueurs :', e.message); fail(502, 'MyFFBaD ne répond pas. Réessayez dans quelques minutes.'); };
   const nameKey = (n) => n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ');
-  /** Relie les fiches saisies à la main dont le nom désigne une seule personne de la liste du club : la licence n'est jamais saisie. */
+  /** Relie les fiches sans licence (créateur du club, anciennes fiches) dont le nom désigne une seule personne de la liste du club : la licence n'est jamais saisie. */
   async function linkByName(clubId) {
     const [players, list] = await Promise.all([
       all('SELECT id,name,licence FROM players WHERE club_id=? AND active=1', clubId),
@@ -187,8 +188,6 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     if (list.some((p) => p.category == null)) { await preload(id); [club, list] = await Promise.all([getClub(id), read()]); }
     return { at: club.roster_at, num: club.ffbad_num, list: list.sort((a, b) => a.name.localeCompare(b.name, 'fr')) };
   }
-
-  const nameTaken = (clubId, name) => one('SELECT 1 FROM players WHERE club_id=? AND active=1 AND lower(name)=lower(?)', clubId, name);
 
   const shapeMatch = (m) => ({
     id: m.id, disc: m.disc, a: [m.a1, m.a2].filter(Boolean), b: [m.b1, m.b2].filter(Boolean), sets: JSON.parse(m.sets),
@@ -344,7 +343,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       if (existing) refuse(existing);
       hit('create:' + ip);
       const code = newCode();
-      const [sql, , ...args] = addPlayer(null, playerName, me, true);
+      const [sql, , ...args] = addPlayer(null, playerName, me);
       let r;
       try {
         r = await batch([
@@ -539,17 +538,6 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         matches: scored.slice(-200).reverse().map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token })),
         messages,
       };
-    }],
-
-    ['POST', /^\/api\/clubs\/(\d+)\/players$/, 'member', async ({ params, body, session }) => {
-      const name = str(body.name, 'Nom', 60, 2);
-      if (await nameTaken(params[0], name)) fail(409, 'Ce nom est déjà dans la liste.');
-      const sameName = (await all('SELECT name,category FROM roster WHERE club_id=?', params[0])).filter((p) => nameKey(p.name) === nameKey(name));
-      if (sameName.length && sameName.every((p) => minorOf(p.category) === 'yes')) fail(403, NO_MINOR);
-      // seul le créateur fixe des cotes
-      const id = await run(...addPlayer(params[0], name, profile(session.admin ? body : { gender: body.gender }), session.admin));
-      await linkByName(params[0]);
-      return { id };
     }],
 
     // --- MyFFBaD ---

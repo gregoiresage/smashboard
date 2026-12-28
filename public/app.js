@@ -68,8 +68,6 @@ const onClick = (sel, fn) => $$(sel).forEach((b) => b.addEventListener('click', 
 }));
 
 const genderField = (p = {}) => `<label>Tableau<select name="gender" required><option value="">Choisir</option><option value="F" ${p.gender === 'F' ? 'selected' : ''}>Femme</option><option value="H" ${p.gender === 'H' ? 'selected' : ''}>Homme</option></select></label>`;
-/** Ajout à la main : seul le créateur du club fixe des cotes. */
-const manualFields = (c) => (c.admin ? cotesFields() : `${genderField()}<p class="soft small">Le créateur du club indiquera les cotes.</p>`);
 const cotesFields = (p = {}) => `
   ${genderField(p)}
   <div class="grid3">${['s', 'd', 'm'].map((k) => `<label>${DISC[k.toUpperCase()]}<input name="cote_${k}" type="number" inputmode="numeric" min="400" max="4000" placeholder="400" value="${esc(p['cote_' + k])}"></label>`).join('')}</div>
@@ -98,7 +96,7 @@ async function bindFinder(c, pick, { known = false, link = false } = {}) {
     const words = plain(input.value).split(/\s+/).filter(Boolean), found = list.filter((p) => words.every((w) => plain(p.name).includes(w)));
     // un mineur ne peut pas être ajouté ; relier une fiche qui existe déjà reste possible
     const barred = (p) => p.minor === 'yes' && !p.known && !link;
-    info.textContent = found.length ? plural(found.length, 'joueur') + (found.some(barred) ? '. Les joueurs mineurs ne peuvent pas être ajoutés.' : '') : 'Personne à ce nom dans la liste du club.';
+    info.textContent = found.length ? plural(found.length, 'joueur') + (found.some(barred) ? '. Les joueurs mineurs ne peuvent pas être ajoutés.' : '') : `Personne à ce nom dans la liste du club sur MyFFBaD. Nouveau licencié ? ${c.admin ? 'Resynchronisez la liste dans les réglages.' : 'Demandez au créateur du club de resynchroniser la liste.'}`;
     out.innerHTML = found.map((p) => `<li class="row between"><span><strong>${esc(p.name)}</strong>${minorTag(p)}<br><span class="small soft">${seriesOf(p)}</span></span>${p.known && !known ? '<span class="small soft">Déjà ajouté</span>' : `<button type="button" ${barred(p) ? 'disabled' : `data-hit="${esc(p.ffbad_id)}"`}>${out.dataset.action}</button>`}</li>`).join('');
   };
   input.addEventListener('input', show);
@@ -204,11 +202,9 @@ function whoAmI(c) {
   const list = c.players.filter((p) => p.active);
   main.innerHTML = `<div class="stack"><h1>C’est qui, la future légende ?</h1><p class="soft">${esc(c.name)}. Cet appareil s’en souviendra.</p></div>
     <div class="grid2"><form id="pick" class="card stack"><h2>Je suis déjà dans la liste</h2><label>Mon nom<select name="p" required><option value="">Choisir</option>${list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="primary">C’est moi</button></form>
-    <div class="card stack"><div class="stack" id="find"><h2>Je n’y suis pas</h2>${finder(c, 'C’est moi')}</div>
-    <details><summary>Je ne suis pas dans cette liste</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label>${manualFields(c)}<p class="error" role="alert"></p><button>M’ajouter au club</button></form></details></div></div>`;
+    <div class="card stack"><div class="stack" id="find"><h2>Je n’y suis pas</h2>${finder(c, 'C’est moi')}</div></div></div>`;
   bindFinder(c, async (p) => { const { id } = await addFromFfbad(c.id, p); setMe(c.id, id); route(); }, { known: true });
   onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); route(); });
-  onSubmit($('#add'), async (f) => { const { id } = await api('POST', `/clubs/${c.id}/players`, f); setMe(c.id, id); route(); });
 }
 
 function board({ c, me, body, reload }) {
@@ -237,9 +233,8 @@ function matches({ c, byId, body }) {
 function players({ c, body }) {
   body.innerHTML = `<div class="card"><table><thead><tr><th>Joueur</th><th class="n">Simple</th><th class="n">Double</th><th class="n">Mixte</th><th class="opt">Cotes</th></tr></thead><tbody>
     ${c.players.filter((p) => p.active).map((p) => `<tr><td><a href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id)}${esc(p.name)}</a>${minorTag(p)}</td><td class="n">${showCote(p, 's')}</td><td class="n">${showCote(p, 'd')}</td><td class="n">${showCote(p, 'm')}</td><td class="opt small soft">${Math.max(p.at_s, p.at_d, p.at_m) ? `${p.verified ? 'Vérifiées' : 'Déclarées'} le ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}` : 'Lues au premier match'}</td></tr>`).join('')}</tbody></table></div>
-    <section class="card stack" id="find"><h2>Ajouter un joueur</h2>${finder(c, 'Ajouter')}<details><summary>Il n’est pas dans cette liste</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60"></label>${manualFields(c)}<p class="error" role="alert"></p><button>Ajouter le joueur</button></form></details></section>`;
+    <section class="card stack" id="find"><h2>Ajouter un joueur</h2>${finder(c, 'Ajouter')}</section>`;
   bindFinder(c, async (p) => { const r = await addFromFfbad(c.id, p); toast(`${r.name} est dans la liste.`); route(); });
-  onSubmit($('#add'), async (f) => { await api('POST', `/clubs/${c.id}/players`, f); toast(`${f.name} est dans la liste.`); route(); });
 }
 
 function player({ c, me, byId, body, reload }, pid) {

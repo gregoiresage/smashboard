@@ -49,6 +49,7 @@ test('parcours complet', async (t) => {
       return { status: res.status, ...(await res.json()) };
     };
   };
+  const insert = async (clubId, name, gender) => Number((await db.execute({ sql: 'INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,400,400,400,0,0)', args: [clubId, name, gender] })).lastInsertRowid);
   const race = await Promise.all([device(), device()].map((d) => d('POST', '/clubs', { siren: '222222222', player: 'Jo', gender: 'H', password: 'motdepasse-test' })));
   assert.deepEqual(race.map((r) => r.status).sort(), [200, 409], 'créations simultanées');
 
@@ -59,7 +60,8 @@ test('parcours complet', async (t) => {
   assert.equal((await stranger('POST', '/clubs', { ...form, siren: undefined, name: 'Club inventé', city: 'Brest', postcode: '29200' })).status, 400, 'pas de création à la main');
   assert.equal((await stranger('GET', '/search?q=bad')).results[0].club_id, id);
   assert.equal((await stranger('GET', `/clubs/${id}`)).players, undefined, 'noms cachés sans code');
-  assert.equal((await stranger('POST', `/clubs/${id}/players`, { name: 'X Y', gender: 'F' })).status, 401);
+  for (const who of [stranger, owner]) assert.equal((await who('POST', `/clubs/${id}/players`, { name: 'X Y', gender: 'F' })).status, 404, 'pas de joueur à la main');
+  assert.equal((await stranger('POST', `/clubs/${id}/ffbad/players`, { ffbad_id: '70' })).status, 401);
 
   assert.equal((await stranger('GET', '/search?q=bad')).source, 'etat', 'secours');
   ffbadDown = false;
@@ -74,9 +76,9 @@ test('parcours complet', async (t) => {
   const q2 = await yann('POST', '/clubs', { siren: '333333333', ffbad_code: 'ROB56', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
   const at = `/clubs/${q2.id}`;
   assert.equal((await stranger('GET', at + '/ffbad/roster')).status, 401);
-  // nom saisi à la main : relié tout seul, sans tenir compte des accents ni de l'ordre
+  // ancienne fiche sans licence : reliée toute seule, sans tenir compte des accents ni de l'ordre
+  const typed = { id: await insert(q2.id, 'test zoe', 'F') };
   await yann('GET', at + '/ffbad/roster');
-  const typed = await yann('POST', at + '/players', { name: 'test zoe', gender: 'F', cote_s: 800, licence: '99999999' });
   const auto = (await yann('GET', at)).players.find((p) => p.id === typed.id);
   assert.deepEqual([auto.licence, auto.linked, auto.at_s], ['07000070', true, 0]);
   assert.equal((await yann('DELETE', `${at}/players/${typed.id}`)).status, 200);
@@ -113,7 +115,6 @@ test('parcours complet', async (t) => {
   assert.equal((await yann('POST', at + '/ffbad/players', { ffbad_id: '72' })).status, 403);
   assert.equal((await guest('POST', at + '/ffbad/players', { ffbad_id: '72' })).status, 403);
   assert.equal((await yann('POST', at + '/ffbad/import', { ids: ['72'] })).added, 0);
-  assert.equal((await yann('POST', at + '/players', { name: 'test éva', gender: 'F' })).status, 403, 'nom saisi à la main');
   assert.equal(await count(), before72);
   assert.equal((await yann('POST', at + '/ffbad/players', { ffbad_id: '70' })).id, zoe.id, 'fiche existante gardée');
   const luc = (await yann('GET', at)).players.find((p) => p.name === 'Luc TEST');
@@ -131,11 +132,12 @@ test('parcours complet', async (t) => {
   assert.equal((await ana('POST', '/join', { code: 'ZZZZZZZZ' })).status, 404);
   assert.equal((await ana('POST', '/join', { code: code.slice(0, 4).toLowerCase() + '-' + code.slice(4) })).id, id);
   await bob('POST', '/join', { code });
-  const anaId = (await ana('POST', `/clubs/${id}/players`, { name: 'Ana', gender: 'F', cote_s: 1400 })).id;
-  assert.deepEqual((({ cote_s, at_s }) => [cote_s, at_s])((await ana('GET', `/clubs/${id}`)).players.find((p) => p.id === anaId)), [400, 0], 'cote choisie par un membre : ignorée');
+  const anaId = await insert(id, 'Ana', 'F');
+  assert.deepEqual((({ cote_s, at_s }) => [cote_s, at_s])((await ana('GET', `/clubs/${id}`)).players.find((p) => p.id === anaId)), [400, 0], 'cotes inconnues');
   assert.equal((await owner('POST', `/clubs/${id}/import`, { players: [] })).status, 404, 'import CSV retiré');
   assert.equal((await owner('PATCH', `/clubs/${id}/players/${anaId}`, { gender: 'F', cote_s: 1500 })).status, 200);
-  assert.equal((await owner('POST', `/clubs/${id}/players`, { name: 'Max', gender: 'H' })).status, 200);
+  const maxId = await insert(id, 'Max', 'H');
+  assert.equal((await owner('PATCH', `/clubs/${id}/players/${maxId}`, { gender: 'H' })).status, 200);
 
   const max = (await ana('GET', `/clubs/${id}`)).players;
   assert.equal(max.find((p) => p.name === 'ana' || p.name === 'Ana').cote_d, 1500, 'cote vide : la plus basse connue');
