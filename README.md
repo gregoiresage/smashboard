@@ -26,3 +26,7 @@ Faute d'API ouverte, `ffbad.js` lit les pages publiques de MyFFBaD : clubs, joue
 
 Les tables se créent au premier démarrage. Le site refuse de démarrer en production sans ces deux valeurs.
 L'offre gratuite met le site en veille après 15 minutes sans visite ; le réveil prend environ une minute.
+
+## Super admin
+
+`SUPERADMIN_PASSWORD` (facultatif, 16 caractères minimum, à saisir dans Render > Environment) ouvre la page `#/superadmin`. Elle permet de voir la liste des clubs, de créer un lien de réinitialisation du mot de passe d'un club (24 h, usage unique) et de supprimer un club. Sans cette valeur, la fonction est coupée.

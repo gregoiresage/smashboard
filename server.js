@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS clubs(id INTEGER PRIMARY KEY, siren TEXT UNIQUE, name
 CREATE TABLE IF NOT EXISTS roster(club_id INTEGER NOT NULL REFERENCES clubs(id), ffbad_id TEXT NOT NULL, licence TEXT NOT NULL, name TEXT NOT NULL, gender TEXT NOT NULL, series TEXT NOT NULL, category TEXT, PRIMARY KEY(club_id,ffbad_id));
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), admin INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS players(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, gender TEXT NOT NULL CHECK(gender IN ('F','H')), licence TEXT, cote_s INTEGER NOT NULL, cote_d INTEGER NOT NULL, cote_m INTEGER NOT NULL, verified INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, cote_at INTEGER NOT NULL, at_s INTEGER, at_d INTEGER, at_m INTEGER, ffbad_id TEXT);
+CREATE TABLE IF NOT EXISTS resets(token TEXT PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS support(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, contact TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS players_club ON players(club_id);
 CREATE TABLE IF NOT EXISTS matches(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), disc TEXT NOT NULL CHECK(disc IN ('S','D','M')), a1 INTEGER NOT NULL REFERENCES players(id), a2 INTEGER REFERENCES players(id), b1 INTEGER NOT NULL REFERENCES players(id), b2 INTEGER REFERENCES players(id), sets TEXT NOT NULL, target INTEGER NOT NULL, winner TEXT NOT NULL, prob_a REAL NOT NULL, author TEXT NOT NULL, session TEXT NOT NULL, played_at INTEGER NOT NULL, created_at INTEGER NOT NULL, cotes TEXT);
@@ -84,7 +86,7 @@ function snapshot(A, B, disc, before) {
   })]));
 }
 
-export async function createApp({ url = 'file:data/smashboard.db', authToken, client, clubsApi = publicClubs, ffbad = myffbad, production = false } = {}) {
+export async function createApp({ url = 'file:data/smashboard.db', authToken, client, clubsApi = publicClubs, ffbad = myffbad, production = false, superPassword = '' } = {}) {
   if (!client && url === 'file:data/smashboard.db') mkdirSync('data', { recursive: true });
   const db = client || createClient({ url, authToken });
   await db.executeMultiple(SCHEMA);
@@ -216,6 +218,25 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     unhit(key); unhit(total);
   }
 
+  const newPassword = (v) => {
+    const pw = String(v || '');
+    if (pw.length < 10 || pw.length > 200) fail(400, 'Le mot de passe doit faire au moins 10 caractères.');
+    return hashPassword(pw);
+  };
+  const wipeClub = (id) => batch([
+    ...['matches', 'messages', 'sessions', 'players', 'roster', 'resets', 'support'].map((t) => [`DELETE FROM ${t} WHERE club_id=?`, id]),
+    ['DELETE FROM clubs WHERE id=?', id],
+  ]);
+
+  // Super admin : le mot de passe vient de l'hébergeur (SUPERADMIN_PASSWORD). Absent ou trop court : fonction coupée.
+  // Accès de 2 h, gardé en mémoire : un redémarrage déconnecte.
+  const superOn = superPassword.length >= 16, supers = new Map();
+  const superToken = (req) => /(?:^|;\s*)super=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1];
+  const isSuper = (req) => { const t = superToken(req); return superOn && !!t && supers.get(sha(t)) > Date.now(); };
+  const superCookie = (res, token, age) => res.setHeader('Set-Cookie', `super=${token}; HttpOnly; SameSite=Strict; Path=/api/super; Max-Age=${age}${production ? '; Secure' : ''}`);
+  const findReset = async (token) => (await one('SELECT r.token,r.club_id,c.name FROM resets r JOIN clubs c ON c.id=r.club_id WHERE r.token=? AND r.expires>?', sha(String(token || '')), Date.now()))
+    || fail(404, 'Ce lien n’est plus valable. Demandez-en un nouveau.');
+
   // Un cookie par club : un appareil peut suivre plusieurs clubs.
   async function openSession(clubId, admin, res) {
     const token = randomBytes(32).toString('hex');
@@ -270,7 +291,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     return { row: [disc, A[0].id, A[1]?.id ?? null, B[0].id, B[1]?.id ?? null, JSON.stringify(body.sets), target, winner, prob, played, cotes], updates };
   }
 
-  // [méthode, motif, accès, traitement] — accès : null, 'member' ou 'admin' du club dont l'id ouvre le chemin
+  // [méthode, motif, accès, traitement] — accès : null, 'member' ou 'admin' du club dont l'id ouvre le chemin, ou 'super'
   const routes = [
     ['GET', /^\/api\/me$/, null, async ({ req }) => {
       const ids = [...(req.headers.cookie || '').matchAll(/(?:^|;\s*)club(\d+)=/g)].slice(0, 50).map((m) => Number(m[1]));
@@ -303,8 +324,6 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       limit('create:' + ip, 10);
       const playerName = str(body.player, 'Votre nom', 60, 2);
       const me = profile(body);
-      const pw = String(body.password || '');
-      if (pw.length < 10 || pw.length > 200) fail(400, 'Le mot de passe doit faire au moins 10 caractères.');
       let info, ffbadCode = ffbadCodeOf(body.ffbad_code);
       if (body.from === 'ffbad') {
         let list;
@@ -316,7 +335,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         try { info = await clubsApi.clubBySiren(body.siren); } catch { fail(502, 'L’annuaire des clubs ne répond pas. Réessayez dans un instant.'); }
         if (!info) fail(404, 'Club introuvable dans l’annuaire.');
       } else fail(400, 'Choisissez votre club dans les résultats de la recherche.');
-      const pass = await hashPassword(pw);
+      const pass = await newPassword(body.password);
       const key = clubKey(info.name, info.postcode);
       const findClub = () => one('SELECT id FROM clubs WHERE key=? OR siren=? OR ffbad_code=?', key, info.siren, ffbadCode);
       const refuse = (c) => fail(409, 'Ce club a déjà un leaderboard.', { club_id: c.id });
@@ -372,13 +391,96 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['DELETE', /^\/api\/clubs\/(\d+)$/, 'admin', async ({ params, body, res, ip }) => {
       const club = await getClub(params[0]);
       await needPassword(club, body, ip); // un appareil oublié en accès créateur ne suffit pas
-      await batch([
-        ...['matches', 'messages', 'sessions', 'players', 'roster'].map((t) => [`DELETE FROM ${t} WHERE club_id=?`, club.id]),
-        ['DELETE FROM clubs WHERE id=?', club.id],
-      ]);
+      await wipeClub(club.id);
       setCookie(res, club.id, '', 0);
       return {};
     }],
+
+    ['POST', /^\/api\/clubs\/(\d+)\/password$/, 'admin', async ({ params, body, session, ip }) => {
+      const club = await getClub(params[0]);
+      await needPassword(club, { password: body.current }, ip);
+      const pass = await newPassword(body.password);
+      await batch([
+        ['UPDATE clubs SET admin_pass=? WHERE id=?', pass, club.id],
+        ['DELETE FROM sessions WHERE club_id=? AND admin=1 AND token<>?', club.id, session.token],
+        ['DELETE FROM resets WHERE club_id=?', club.id],
+      ]);
+      return {};
+    }],
+
+    // --- Mot de passe perdu : demande au super admin, puis lien à usage unique ---
+    ['POST', /^\/api\/clubs\/(\d+)\/lost$/, null, async ({ params, body, ip }) => {
+      const club = await getClub(params[0]);
+      if (!superOn) fail(503, 'La récupération n’est pas encore activée sur ce site.');
+      limit('lost:' + ip, 3);
+      const row = [str(body.name, 'Votre nom', 60, 2), str(body.contact, 'E-mail ou téléphone', 120, 5), str(body.message, 'Message', 1000)];
+      if ((await one('SELECT COUNT(*) n FROM support WHERE club_id=?', club.id)).n >= 10) fail(429, 'Des demandes sont déjà en attente pour ce club.');
+      hit('lost:' + ip);
+      await run('INSERT INTO support(club_id,name,contact,body,created_at) VALUES(?,?,?,?,?)', club.id, ...row, Date.now());
+      return {};
+    }],
+    ['POST', /^\/api\/reset\/check$/, null, async ({ body, ip }) => {
+      limit('reset:' + ip, 20); hit('reset:' + ip);
+      return { name: (await findReset(body.token)).name };
+    }],
+    ['POST', /^\/api\/reset$/, null, async ({ body, res, ip }) => {
+      limit('reset:' + ip, 20); hit('reset:' + ip);
+      const reset = await findReset(body.token), pass = await newPassword(body.password);
+      // usage unique, même si le lien est ouvert deux fois en même temps
+      const used = await db.execute({ sql: 'DELETE FROM resets WHERE token=?', args: [reset.token] });
+      if (!used.rowsAffected) fail(404, 'Ce lien a déjà servi. Demandez-en un nouveau.');
+      await batch([
+        ['UPDATE clubs SET admin_pass=? WHERE id=?', pass, reset.club_id],
+        ['DELETE FROM sessions WHERE club_id=? AND admin=1', reset.club_id],
+        ['DELETE FROM resets WHERE club_id=?', reset.club_id],
+      ]);
+      await openSession(reset.club_id, true, res);
+      return { id: reset.club_id };
+    }],
+
+    // --- Super admin ---
+    ['POST', /^\/api\/super\/login$/, null, async ({ body, res, ip }) => {
+      if (!superOn) fail(503, 'Le super admin n’est pas activé : il manque SUPERADMIN_PASSWORD (16 caractères minimum) sur l’hébergeur.');
+      limit('super:' + ip, 5); limit('super', 30);
+      hit('super:' + ip); hit('super');
+      if (!timingSafeEqual(Buffer.from(sha(String(body.password || ''))), Buffer.from(sha(superPassword)))) fail(401, 'Mot de passe incorrect.');
+      unhit('super:' + ip); unhit('super');
+      for (const [t, end] of supers) if (end < Date.now()) supers.delete(t);
+      const token = randomBytes(32).toString('hex');
+      supers.set(sha(token), Date.now() + 2 * 36e5);
+      superCookie(res, token, 7200);
+      return {};
+    }],
+    ['POST', /^\/api\/super\/logout$/, 'super', async ({ req, res }) => { supers.delete(sha(superToken(req))); superCookie(res, '', 0); return {}; }],
+    // Aucun nom de joueur ni match ici : seulement de quoi dépanner un club.
+    ['GET', /^\/api\/super\/clubs$/, 'super', async () => {
+      const [clubs, requests] = await Promise.all([
+        all(`SELECT id,name,city,postcode,ffbad_code,ffbad_num,created_at,
+          (SELECT COUNT(*) FROM players p WHERE p.club_id=c.id AND p.active=1) players,
+          (SELECT COUNT(*) FROM matches m WHERE m.club_id=c.id) matches,
+          (SELECT MAX(played_at) FROM matches m WHERE m.club_id=c.id) last_match
+          FROM clubs c ORDER BY created_at DESC`),
+        all('SELECT s.id,s.club_id,c.name club,s.name,s.contact,s.body,s.created_at FROM support s JOIN clubs c ON c.id=s.club_id ORDER BY s.id DESC'),
+      ]);
+      return { clubs, requests };
+    }],
+    ['POST', /^\/api\/super\/clubs\/(\d+)\/reset$/, 'super', async ({ params }) => {
+      const club = await getClub(params[0]), token = randomBytes(32).toString('hex');
+      await batch([
+        ['DELETE FROM resets WHERE club_id=? OR expires<?', club.id, Date.now()],
+        ['INSERT INTO resets VALUES(?,?,?)', sha(token), club.id, Date.now() + DAY],
+      ]);
+      console.log(`Super admin : lien de réinitialisation créé pour le club ${club.id}.`);
+      return { token };
+    }],
+    ['DELETE', /^\/api\/super\/clubs\/(\d+)$/, 'super', async ({ params, body }) => {
+      const club = await getClub(params[0]);
+      if (body.name !== club.name) fail(400, 'Le nom saisi ne correspond pas au club.');
+      await wipeClub(club.id);
+      console.log(`Super admin : club ${club.id} supprimé.`);
+      return {};
+    }],
+    ['DELETE', /^\/api\/super\/requests\/(\d+)$/, 'super', async ({ params }) => { await run('DELETE FROM support WHERE id=?', params[0]); return {}; }],
 
     ['POST', /^\/api\/clubs\/(\d+)\/leave$/, 'member', async ({ params, session, res }) => {
       await run('DELETE FROM sessions WHERE token=?', session.token);
@@ -590,8 +692,9 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         const m = method === req.method && re.exec(url.pathname);
         if (!m) continue;
         const params = m.slice(1).map(Number);
-        const session = access ? await sessionFor(req, params[0]) : null;
-        if (access && !session) fail(401, 'Entrez le code du club pour continuer.');
+        if (access === 'super' && !isSuper(req)) fail(401, 'Connectez-vous en super admin.');
+        const session = access && access !== 'super' ? await sessionFor(req, params[0]) : null;
+        if (access && access !== 'super' && !session) fail(401, 'Entrez le code du club pour continuer.');
         if (access === 'admin' && !session.admin) fail(403, 'Réservé au créateur du leaderboard.');
         const body = method === 'GET' ? {} : await readBody(req);
         return send(200, await handler({ params, query: url.searchParams, body, session, req, res, ip: clientIp(req) }));
@@ -606,13 +709,13 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { PORT = 3000, NODE_ENV, TURSO_DATABASE_URL: url, TURSO_AUTH_TOKEN: authToken } = process.env;
+  const { PORT = 3000, NODE_ENV, TURSO_DATABASE_URL: url, TURSO_AUTH_TOKEN: authToken, SUPERADMIN_PASSWORD: superPassword } = process.env;
   const production = NODE_ENV === 'production';
   // Sans Turso, un hébergeur gratuit effacerait la base à chaque mise en veille : mieux vaut refuser de démarrer.
   if (production && !(url && authToken)) {
     console.error('Définissez TURSO_DATABASE_URL et TURSO_AUTH_TOKEN.');
     process.exit(1);
   }
-  const { server } = await createApp({ url, authToken, production });
+  const { server } = await createApp({ url, authToken, production, superPassword });
   server.listen(PORT, () => console.log(`Smashboard : http://localhost:${PORT}`));
 }

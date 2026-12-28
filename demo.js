@@ -4,8 +4,9 @@ import { matchWinner, winProbability, pairCote } from './scoring.js';
 
 export const DEMO_CODE = 'DEMQ2345';
 export const DEMO_PASSWORD = 'demo-volant-2026';
+export const DEMO_SUPER = 'demo-super-admin-2026';
 
-const { server, db } = await createApp({ url: ':memory:' });
+const { server, db } = await createApp({ url: ':memory:', superPassword: DEMO_SUPER });
 const exec = (sql, ...args) => db.execute({ sql, args });
 const now = Date.now();
 await exec('INSERT INTO clubs(id,name,city,postcode,key,code,admin_pass,created_at) VALUES(1,?,?,?,?,?,?,?)', 'Les Volants Fictifs', 'Démoville', '99999', 'les volants fictifs 99999', DEMO_CODE, await hashPassword(DEMO_PASSWORD), now);

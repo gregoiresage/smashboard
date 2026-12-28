@@ -35,7 +35,7 @@ test('parcours complet', async (t) => {
   ffbad.searchPlayers = async (q) => people.filter((p) => p.licence === q || p.name.includes(q));
   ffbad.clubPlayers = async () => people;
   ffbad.ranking = async () => { if (ffbadDown) throw new Error('en panne (voulu)'); return official; };
-  const { server, db } = await createApp({ url: ':memory:', clubsApi, ffbad });
+  const { server, db } = await createApp({ url: ':memory:', clubsApi, ffbad, superPassword: 'super-mot-de-passe' });
   await new Promise((ok) => server.listen(0, ok));
   t.after(() => server.close());
   const device = () => {
@@ -288,4 +288,72 @@ test('badges', () => {
   assert.deepEqual([has(lift([900, 1200, 1, 1]), 'ascenseur'), has(lift([900, 1200, 1, 1]), 'ascenseur', 4), has(lift([901, 1200, 1, 1]), 'ascenseur'), has([play({ disc: 'D', a: [1, 4], b: [2, 3] })], 'ascenseur')], [true, false, false, false]);
   assert.deepEqual([has(times(5, () => lose()), 'coeur'), has(times(6, () => lose()), 'coeur')], [false, true]);
   assert.equal(new Set(r.BADGES.map((b) => b.id)).size, 28);
+});
+
+test('super admin et mot de passe perdu', async (t) => {
+  const clubsApi = { searchClubs: async () => [], clubBySiren: async (s) => ({ siren: s, name: 'Club ' + s, city: 'BREST', postcode: '29200' }) };
+  const start = async (superPassword) => {
+    const { server, db } = await createApp({ url: ':memory:', clubsApi, superPassword });
+    await new Promise((ok) => server.listen(0, ok));
+    t.after(() => server.close());
+    return { db, device: () => {
+      const jar = {};
+      return async (method, path, body) => {
+        const res = await fetch(`http://localhost:${server.address().port}/api${path}`, { method, headers: { 'Content-Type': 'application/json', Cookie: Object.entries(jar).map((e) => e.join('=')).join('; ') }, body: body && JSON.stringify(body) });
+        const raw = res.headers.get('set-cookie'), c = raw?.split(';')[0].split('=');
+        if (c) jar[c[0]] = c[1];
+        return { status: res.status, raw, ...(await res.json()) };
+      };
+    } };
+  };
+  const off = (await start('trop-court')).device();
+  assert.equal((await off('POST', '/super/login', { password: 'trop-court' })).status, 503, 'mot de passe trop court : fonction coupée');
+
+  const { db, device } = await start('super-mot-de-passe');
+  const [owner, thief, boss, visitor] = [device(), device(), device(), device()];
+  const { id } = await owner('POST', '/clubs', { siren: '123456789', player: 'Léa', gender: 'F', password: 'premier-mot' });
+  const { id: other } = await thief('POST', '/clubs', { siren: '987654321', player: 'Tom', gender: 'H', password: 'autre-mot-de-passe' });
+
+  // changement par le créateur
+  assert.equal((await owner('POST', `/clubs/${id}/password`, { current: 'faux', password: 'deuxieme-mot' })).status, 401);
+  assert.equal((await owner('POST', `/clubs/${id}/password`, { current: 'premier-mot', password: 'court' })).status, 400);
+  assert.equal((await owner('POST', `/clubs/${id}/password`, { current: 'premier-mot', password: 'deuxieme-mot' })).status, 200);
+  assert.equal((await owner('GET', `/clubs/${id}`)).admin, true);
+  assert.equal((await visitor('POST', `/clubs/${id}/admin`, { password: 'premier-mot' })).status, 401);
+  assert.equal((await thief('POST', `/clubs/${id}/password`, { current: 'deuxieme-mot', password: 'vol-de-club-1' })).status, 401);
+
+  // demande, puis accès réservé
+  assert.equal((await visitor('POST', `/clubs/${id}/lost`, { name: 'Léa', contact: 'lea@example.org', message: 'Perdu' })).status, 200);
+  for (const [m, p] of [['GET', '/super/clubs'], ['POST', `/super/clubs/${id}/reset`], ['DELETE', `/super/clubs/${id}`], ['DELETE', '/super/requests/1'], ['POST', '/super/logout']]) assert.equal((await owner(m, p, m === 'GET' ? undefined : {})).status, 401, p);
+  assert.equal((await boss('POST', '/super/login', { password: 'faux' })).status, 401);
+  const login = await boss('POST', '/super/login', { password: 'super-mot-de-passe' });
+  assert.match(login.raw, /HttpOnly; SameSite=Strict; Path=\/api\/super/);
+  const view = await boss('GET', '/super/clubs');
+  assert.deepEqual([view.clubs.length, view.requests.map((r) => r.contact)], [2, ['lea@example.org']]);
+  assert.ok(!/admin_pass|"code"|Tom/.test(JSON.stringify(view)), 'ni secret ni nom de joueur');
+
+  // lien à usage unique
+  const { token: old } = await boss('POST', `/super/clubs/${id}/reset`, {});
+  const { token } = await boss('POST', `/super/clubs/${id}/reset`, {});
+  assert.equal((await visitor('POST', '/reset/check', { token: old })).status, 404, 'remplacé par le nouveau');
+  assert.equal((await visitor('POST', '/reset/check', { token })).name, 'Club 123456789');
+  assert.equal((await visitor('POST', '/reset', { token, password: 'court' })).status, 400);
+  assert.ok(!JSON.stringify((await db.execute('SELECT * FROM resets')).rows).includes(token), 'jamais gardé en clair');
+  assert.equal((await visitor('POST', '/reset', { token, password: 'troisieme-mot' })).id, id);
+  assert.equal((await visitor('GET', `/clubs/${id}`)).admin, true);
+  assert.equal((await owner('GET', `/clubs/${id}`)).member, false, 'anciens accès créateur coupés');
+  assert.equal((await thief('GET', `/clubs/${other}`)).admin, true, 'autre club intact');
+  assert.equal((await visitor('POST', '/reset', { token, password: 'quatrieme-mot' })).status, 404, 'déjà servi');
+  const { token: late } = await boss('POST', `/super/clubs/${id}/reset`, {});
+  await db.execute('UPDATE resets SET expires=1');
+  assert.equal((await visitor('POST', '/reset', { token: late, password: 'quatrieme-mot' })).status, 404, 'expiré');
+
+  assert.equal((await boss('DELETE', `/super/requests/${view.requests[0].id}`, {})).status, 200);
+  assert.equal((await boss('DELETE', `/super/clubs/${other}`, { name: 'faux' })).status, 400);
+  assert.equal((await boss('DELETE', `/super/clubs/${other}`, { name: 'Club 987654321' })).status, 200);
+  assert.deepEqual((({ clubs, requests }) => [clubs.map((c) => c.id), requests.length])(await boss('GET', '/super/clubs')), [[id], 0]);
+  assert.equal((await boss('POST', '/super/logout', {})).status, 200);
+  assert.equal((await boss('GET', '/super/clubs')).status, 401);
+  for (let i = 0; i < 5; i++) await visitor('POST', '/super/login', { password: 'faux' + i });
+  assert.equal((await visitor('POST', '/super/login', { password: 'super-mot-de-passe' })).status, 429, 'essais limités');
 });

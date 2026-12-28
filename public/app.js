@@ -146,7 +146,7 @@ function create() {
     <p><strong>${esc(draft.name)}</strong>, ${esc(draft.postcode)} ${esc(draft.city)}</p>
     ${draft.ffbad_code ? '' : `<label>Code FFBaD du club<input name="ffbad_code" maxlength="20" autocomplete="off" autocapitalize="characters"><small>Facultatif. C’est le sigle affiché sur MyFFBaD, comme ABC35. Il permet de charger les joueurs du club.</small></label>`}
     <h2>Vous</h2><label>Prénom et nom<input name="player" required minlength="2" maxlength="60" autocomplete="name"></label>${cotesFields()}
-    <h2>Accès créateur</h2><label>Mot de passe<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum. Il ouvre les réglages du club sur un autre appareil. Il ne peut pas être récupéré : notez-le.</small></label>
+    <h2>Accès créateur</h2><label>Mot de passe<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum. Il ouvre les réglages du club sur un autre appareil. Notez-le : en cas de perte, il faut écrire au responsable du site.</small></label>
     <p class="error" role="alert"></p><button class="primary">Créer le leaderboard</button></form>`;
   onSubmit($('form'), async (f) => {
     try {
@@ -186,11 +186,16 @@ function gate(c) {
     <div class="grid2"><form id="join" class="card stack"><h2>Rejoindre avec le code</h2><label>Code du club<input class="code" name="code" required autocomplete="off" placeholder="ABCD-2345"></label><p class="error" role="alert"></p><button class="primary">Entrer dans le club</button></form>
     <form id="contact" class="card stack"><h2>Contacter le créateur</h2><label>Votre nom<input name="name" required minlength="2" maxlength="60"></label><label>E-mail ou téléphone<input name="contact" required minlength="5" maxlength="120"><small>Pour que le créateur puisse vous répondre.</small></label>
       <label>Message<textarea name="message" required maxlength="1000" rows="3">Bonjour, je joue au club. Pouvez-vous m’envoyer le code ?</textarea></label><p class="error" role="alert"></p><button>Envoyer le message</button></form></div>
-    <details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form></details>`;
+    <details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form>${lostForm}</details>`;
   onSubmit($('#join'), async (f) => { const { id } = await api('POST', '/join', f); if (id === c.id) route(); else location.hash = `#/club/${id}`; });
   onSubmit($('#contact'), async (f) => { await api('POST', `/clubs/${c.id}/contact`, f); $('#contact').innerHTML = '<h2>Message envoyé</h2><p>Le créateur le verra dans ses réglages.</p>'; });
   onSubmit($('#admin'), async (f) => { await api('POST', `/clubs/${c.id}/admin`, f); route(); });
+  bindLost(c);
 }
+const newPassField = '<label>Nouveau mot de passe<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum.</small></label>';
+const lostForm = `<details class="lost"><summary>J’ai perdu mon mot de passe</summary><form id="lost" class="stack"><p class="soft small">Écrivez au responsable du site. Il vérifiera que vous gérez bien ce club, puis vous enverra un lien pour choisir un nouveau mot de passe.</p><label>Votre nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label><label>E-mail ou téléphone<input name="contact" required minlength="5" maxlength="120"></label>
+  <label>Votre rôle dans le club<textarea name="message" required maxlength="1000" rows="3" placeholder="Président, entraîneur… et comment le vérifier"></textarea></label><p class="error" role="alert"></p><button>Envoyer la demande</button></form></details>`;
+const bindLost = (c) => { if ($('#lost')) onSubmit($('#lost'), async (f) => { await api('POST', `/clubs/${c.id}/lost`, f); $('#lost').innerHTML = '<p><strong>Demande envoyée.</strong> Le responsable du site vous répondra au contact indiqué.</p>'; }); };
 const adminFields = '<label>Mot de passe créateur<input name="password" type="password" required autocomplete="current-password"></label><p class="error" role="alert"></p><button>Ouvrir l’accès créateur</button>';
 
 function whoAmI(c) {
@@ -366,7 +371,8 @@ function settings({ c, body, reload }) {
       <label>Code<input name="ffbad_code" maxlength="20" autocomplete="off" autocapitalize="characters" value="${esc(c.ffbad_code)}"></label><p class="error" role="alert"></p>
       <div class="row"><button>Enregistrer le code</button>${c.ffbad_code ? `<a id="ffbadClub" href="${esc(clubLink(c.ffbad_num, c.ffbad_code))}" target="_blank" rel="noopener noreferrer">Voir le club sur MyFFBaD</a>` : ''}</div></form>
     ${c.ffbad_code ? `<section class="card stack"><h2>Joueurs du club sur MyFFBaD</h2><p id="rosterInfo" aria-live="polite">Chargement de la liste du club…</p><div><button id="sync">Resynchroniser la liste</button></div><p class="soft small">Resynchronisez après une nouvelle licence ou un départ. Les joueurs déjà ajoutés et leurs matchs ne changent pas.</p><div id="rosterList"></div></section>` : ''}`
-    : `<details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form></details>`}
+    : `<details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form>${lostForm}</details>`}
+    ${c.admin ? `<details class="card"><summary>Changer le mot de passe créateur</summary><form id="newpass" class="stack"><label>Mot de passe actuel<input name="current" type="password" required autocomplete="current-password"></label>${newPassField}<p class="soft small">Les autres appareils en accès créateur seront déconnectés.</p><p class="error" role="alert"></p><button>Changer le mot de passe</button></form></details>` : ''}
     <div><button id="leave">Oublier ce club sur cet appareil</button></div>
     ${c.admin ? `<details class="card"><summary>Supprimer le club</summary><form id="wipe" class="stack"><p>Efface définitivement le club, tous ses joueurs, les matchs et les messages, pour tout le monde.</p><label>Mot de passe créateur<input name="password" type="password" required autocomplete="current-password"></label><p class="error" role="alert"></p><button class="danger">Supprimer définitivement le club</button></form></details>` : ''}`;
   if ($('#wipe')) onSubmit($('#wipe'), async (f) => {
@@ -379,6 +385,8 @@ function settings({ c, body, reload }) {
   onClick('[data-msg]', async (b) => { if (!confirm('Supprimer ce message ?')) return; await api('DELETE', `/clubs/${c.id}/messages/${b.dataset.msg}`); await reload(); });
   onClick('#leave', async () => { if (!confirm(c.admin ? 'Oublier ce club ? Il faudra votre mot de passe créateur pour revenir aux réglages.' : 'Oublier ce club ? Il faudra le code pour revenir.')) return; await api('POST', `/clubs/${c.id}/leave`); setMe(c.id, null); location.hash = '#/'; });
   if ($('#admin')) onSubmit($('#admin'), async (f) => { await api('POST', `/clubs/${c.id}/admin`, f); await reload(); });
+  bindLost(c);
+  if ($('#newpass')) onSubmit($('#newpass'), async (f) => { await api('POST', `/clubs/${c.id}/password`, f); $('#newpass').reset(); toast('Mot de passe changé.'); });
   const drawRoster = async () => {
     const { at, num, players: list } = await api('GET', `/clubs/${c.id}/ffbad/roster`), left = list.filter((p) => !p.known);
     if (!$('#rosterInfo')) return;
@@ -411,16 +419,16 @@ function infos() {
     <section class="card stack"><h2>Données enregistrées</h2><ul>
       <li>Joueurs : nom, tableau (femme ou homme), cotes et, si le joueur est relié à MyFFBaD, numéro de licence.</li>
       <li>Matchs : joueurs, score, date et nom de la personne qui a déclaré le match.</li>
-      <li>Messages au créateur : nom, e-mail ou téléphone, et texte.</li></ul>
+      <li>Messages au créateur et demandes de mot de passe perdu : nom, e-mail ou téléphone, et texte.</li></ul>
       <p>Si le créateur a indiqué le code FFBaD du club, le site garde aussi la liste de ses joueurs publiée sur MyFFBaD (nom, sexe, licence, classement, catégorie d’âge), pour pouvoir les ajouter. Elle est visible par toute personne qui a le code du club, sans les licences. La catégorie d’âge sert à signaler les mineurs. Cette liste est effacée si ce code FFBaD est retiré ou si le club est supprimé.</p>
       <p>Les noms, sexes, licences et cotes peuvent être lus sur les pages publiques de <a href="https://www.myffbad.fr" target="_blank" rel="noopener">MyFFBaD</a> : à la création du club, quand le créateur resynchronise la liste, quand on ajoute un joueur, puis quand il joue un match. Le site ne reprend ni les e-mails, ni les téléphones, ni les photos.</p>
       <p>Elles servent uniquement à faire fonctionner le leaderboard du club. Le site ne contient ni publicité ni mesure d’audience.</p></section>
-    <section class="card stack"><h2>Qui les voit</h2><p>Les noms, licences, cotes et résultats des joueurs ajoutés sont visibles par toute personne qui a le code du club. Les messages ne sont affichés qu’au créateur. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site a un accès technique à la base.</p>
+    <section class="card stack"><h2>Qui les voit</h2><p>Les noms, licences, cotes et résultats des joueurs ajoutés sont visibles par toute personne qui a le code du club. Les messages ne sont affichés qu’au créateur. Les demandes de mot de passe perdu ne sont affichées qu’à l’éditeur du site. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site voit la liste des clubs, peut réinitialiser l’accès créateur d’un club ou supprimer un club, et a un accès technique à la base.</p>
       <p>Render et Turso traitent ces données pour héberger le site. Ce sont des sociétés étrangères : des données peuvent être traitées hors de l’Union européenne.</p></section>
     <section class="card stack"><h2>Durée et suppression</h2><p>Les données restent jusqu’à leur suppression. Un joueur, ou ses parents s’il est mineur, peut demander au créateur du club de le consulter, le corriger ou le retirer : son nom et sa licence sont alors effacés, et ses matchs restent sous « Ancien joueur ».</p>
       <p>Pour écrire au créateur sans avoir le code, ouvrez la page du club depuis la recherche. Le créateur peut aussi supprimer le club et toutes ses données dans les réglages. Une sauvegarde technique peut subsister environ un jour.</p>
       <p>En cas de désaccord, vous pouvez vous adresser à la <a href="https://www.cnil.fr/fr/plaintes" target="_blank" rel="noopener">CNIL</a>.</p></section>
-    <section class="card stack"><h2>Cookies</h2><p>Un cookie par club garde votre accès pendant un an au plus, et votre appareil retient le joueur choisi. Ils sont nécessaires au fonctionnement du site. « Oublier ce club sur cet appareil », dans les réglages, les efface.</p></section>`;
+    <section class="card stack"><h2>Cookies</h2><p>Un cookie par club garde votre accès pendant un an au plus (un autre, de 2 heures, sert au seul éditeur du site), et votre appareil retient le joueur choisi. Ils sont nécessaires au fonctionnement du site. « Oublier ce club sur cet appareil », dans les réglages, les efface.</p></section>`;
 }
 
 // ---------- Navigation ----------
@@ -451,6 +459,44 @@ function points() {
   show();
 }
 
+/** Lien à usage unique envoyé par le super admin. */
+async function resetPage(token) {
+  const { name } = await api('POST', '/reset/check', { token });
+  main.innerHTML = `<form class="card stack" id="reset"><h1>Nouveau mot de passe</h1><p>Pour l’accès créateur du club <strong>${esc(name)}</strong>.</p>${newPassField}<p class="soft small">Notez-le. Les anciens accès créateur seront coupés.</p><p class="error" role="alert"></p><button class="primary">Enregistrer et ouvrir le club</button></form>`;
+  onSubmit($('#reset'), async (f) => { const { id } = await api('POST', '/reset', { ...f, token }); toast('Mot de passe enregistré. Si besoin, changez aussi le code du club.'); location.replace(`#/club/${id}/reglages`); });
+}
+
+/** Page du responsable du site : dépanner ou supprimer un club, sans voir ses joueurs. */
+async function superPage() {
+  let data;
+  try { data = await api('GET', '/super/clubs'); } catch {
+    main.innerHTML = `<form class="card stack" id="super"><h1>Super admin</h1><p class="soft">Réservé au responsable du site.</p><label>Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><p class="error" role="alert"></p><button class="primary">Entrer</button></form>`;
+    onSubmit($('#super'), async (f) => { await api('POST', '/super/login', f); await superPage(); });
+    return;
+  }
+  const { clubs, requests } = data;
+  main.innerHTML = `<div class="row between"><h1>Super admin</h1><button id="out">Se déconnecter</button></div>
+    <section class="card stack"><h2>Mots de passe perdus</h2>${requests.length ? `<ul class="list">${requests.map((r) => `<li class="stack"><p><strong>${esc(r.club)}</strong> <span class="soft small">${fmtDate(r.created_at)}</span></p><p>${esc(r.name)}, ${esc(r.contact)}</p><p>${esc(r.body)}</p><div><button data-done="${r.id}">Supprimer la demande</button></div></li>`).join('')}</ul>` : '<p class="soft">Aucune demande.</p>'}</section>
+    <section class="card stack"><h2>${plural(clubs.length, 'club')}</h2><p class="soft small">Avant d’envoyer un lien, vérifiez que la personne gère bien le club, par exemple avec le contact officiel affiché sur MyFFBaD. Ce lien donne tous les droits sur le club.</p>
+      <ul class="list">${clubs.map((c) => `<li class="stack" data-club="${c.id}"><p><strong>${esc(c.name)}</strong><br><span class="soft small">${esc(c.postcode)} ${esc(c.city)}, créé le ${fmtDate(c.created_at)}. ${plural(c.players, 'joueur')}, ${plural(c.matches, 'match')}${c.last_match ? `, dernier le ${fmtDate(c.last_match)}` : ''}.</span></p>
+        <div class="row"><button data-reset="${c.id}">Lien de réinitialisation</button><button data-wipe="${c.id}" class="danger">Supprimer le club</button>${c.ffbad_code ? `<a href="${esc(clubLink(c.ffbad_num, c.ffbad_code))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : ''}</div><div class="link"></div></li>`).join('')}</ul></section>`;
+  onClick('#out', async () => { await api('POST', '/super/logout'); location.hash = '#/'; });
+  onClick('[data-done]', async (b) => { if (!confirm('Supprimer cette demande ?')) return; await api('DELETE', `/super/requests/${b.dataset.done}`); await superPage(); });
+  onClick('[data-reset]', async (b) => {
+    const { token } = await api('POST', `/super/clubs/${b.dataset.reset}/reset`), url = `${location.origin}/#/nouveau-mot-de-passe/${token}`;
+    const box = $(`[data-club="${b.dataset.reset}"] .link`);
+    box.innerHTML = `<label>Lien valable 24 h, une seule fois<input readonly value="${esc(url)}"></label>`;
+    $('input', box).select();
+    try { await navigator.clipboard.writeText(url); toast('Lien copié.'); } catch { /* il reste affiché */ }
+  });
+  onClick('[data-wipe]', async (b) => {
+    const club = clubs.find((c) => c.id === Number(b.dataset.wipe));
+    const name = prompt(`Supprimer définitivement ce club, ses joueurs et ses matchs ? Pour confirmer, tapez son nom :\n${club.name}`);
+    if (name == null) return;
+    await api('DELETE', `/super/clubs/${club.id}`, { name }); toast('Club supprimé.'); await superPage();
+  });
+}
+
 async function route() {
   const [page, id, tab, arg] = location.hash.replace(/^#\/?/, '').split('/');
   $('#nav').innerHTML = '';
@@ -460,6 +506,8 @@ async function route() {
     else if (page === 'creer') create();
     else if (page === 'infos') infos();
     else if (page === 'points') points();
+    else if (page === 'superadmin') await superPage();
+    else if (page === 'nouveau-mot-de-passe') await resetPage(id);
     else await home();
   } catch (e) { main.innerHTML = `<div class="card stack"><h1>Impossible d’afficher la page</h1><p>${esc(e.message)}</p><div><a class="btn" href="#/">Revenir à l’accueil</a></div></div>`; }
 }
