@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createClient } from '@libsql/client';
 import { createApp } from '../server.js';
 import * as r from '../scoring.js';
 
@@ -76,6 +77,37 @@ test('parcours complet', async (t) => {
   assert.equal((await bob('GET', `/clubs/${id}`)).matches[0].winner, 'B');
   assert.equal((await ana('POST', `/clubs/${id}/matches`, { ...match, disc: 'M', a: [lea, anaId], b: [anaId, lea] })).status, 400);
 
+  // cotes vérifiées pendant la déclaration
+  const before = (await bob('GET', `/clubs/${id}`)).players;
+  const { id: m2 } = await bob('POST', `/clubs/${id}/matches`, { ...match, cotes: { [lea]: 1500, [anaId]: before.find((p) => p.id === anaId).cote_s } });
+  view = await bob('GET', `/clubs/${id}`);
+  const now = (pid) => view.players.find((p) => p.id === pid);
+  assert.equal(now(lea).cote_s, 1500);
+  assert.equal(now(lea).verified, false, 'modifiée par un membre');
+  assert.equal(now(anaId).verified, true, 'confirmée sans changement');
+  assert.ok(now(lea).at_s > now(lea).at_d, 'seule la discipline jouée est datée');
+  assert.equal(view.matches.find((m) => m.id === m2).prob_a, 0.5);
+  assert.equal((await bob('POST', `/clubs/${id}/matches`, { ...match, cotes: { [lea]: 99999 } })).status, 400);
+  assert.equal((await bob('GET', `/clubs/${id}`)).matches.length, 2, 'cote invalide : rien enregistré');
+  await bob('PATCH', `/clubs/${id}/matches/${m2}`, { ...match, cotes: { [lea]: 1400 } });
+  assert.ok((await bob('GET', `/clubs/${id}`)).matches.find((m) => m.id === m2).prob_a < 0.5, 'recalcul à la correction');
+  await bob('DELETE', `/clubs/${id}/matches/${m2}`);
+
+  // code FFBaD du club
+  assert.equal((await ana('PATCH', `/clubs/${id}`, { ffbad_code: 'AB13' })).status, 403);
+  assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code: 'ab13-29' })).status, 200);
+  assert.equal((await owner('GET', `/clubs/${id}`)).ffbad_code, 'AB13-29');
+  const twin = await stranger('POST', '/clubs', { ...form, siren: undefined, name: 'Autre nom', city: 'Brest', postcode: '29200', ffbad_code: 'AB13-29' });
+  assert.deepEqual([twin.status, twin.club_id], [409, id], 'même code : même club');
+
+  // licence
+  const edit = { gender: 'F', cote_s: 1500, licence: '01 234 567' };
+  assert.equal((await ana('PATCH', `/clubs/${id}/players/${anaId}`, edit)).status, 200);
+  assert.equal((await ana('POST', `/clubs/${id}/players`, { name: 'Double', gender: 'F', licence: '01234567' })).status, 409);
+  assert.equal((await ana('POST', `/clubs/${id}/players`, { name: 'Faux', gender: 'F', licence: 'abc' })).status, 400);
+  await ana('PATCH', `/clubs/${id}/players/${anaId}`, { ...edit, licence: '' });
+  assert.equal((await db.execute(`SELECT licence FROM players WHERE id=${anaId}`)).rows[0].licence, '01234567', 'vide : inchangée');
+
   await stranger('POST', `/clubs/${id}/contact`, { name: 'Zoé', contact: 'zoe@example.org', message: 'Le code ?' });
   assert.equal((await ana('GET', `/clubs/${id}`)).messages.length, 0);
   assert.equal((await owner('GET', `/clubs/${id}`)).messages.length, 1);
@@ -97,4 +129,16 @@ test('parcours complet', async (t) => {
   for (const t of ['matches', 'messages', 'sessions', 'players']) assert.equal((await db.execute(`SELECT * FROM ${t} WHERE club_id=${id}`)).rows.length, 0, t);
   assert.equal((await ana('GET', `/clubs/${id}`)).status, 404);
   assert.equal((await stranger('GET', `/clubs/${other}`)).count, 1, 'autre club intact');
+});
+
+test('une base existante reçoit les nouvelles colonnes sans perdre ses joueurs', async () => {
+  const client = createClient({ url: ':memory:' });
+  await client.executeMultiple(`CREATE TABLE players(id INTEGER PRIMARY KEY, club_id INTEGER, name TEXT, gender TEXT, licence TEXT, cote_s INTEGER, cote_d INTEGER, cote_m INTEGER, verified INTEGER, active INTEGER, cote_at INTEGER);
+    INSERT INTO players VALUES(1,1,'Ana','F',NULL,1000,1000,1000,1,1,5);`);
+  for (let i = 0; i < 2; i++) {
+    await createApp({ client });
+    const [row] = (await client.execute('SELECT * FROM players')).rows;
+    assert.equal(row.name, 'Ana');
+    assert.equal(row.at_s, null);
+  }
 });

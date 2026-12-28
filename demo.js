@@ -8,13 +8,13 @@ export const DEMO_PASSWORD = 'demo-volant-2026';
 const { server, db } = await createApp({ url: ':memory:' });
 const exec = (sql, ...args) => db.execute({ sql, args });
 const now = Date.now();
-await exec('INSERT INTO clubs VALUES(1,NULL,?,?,?,?,?,?,?)', 'Les Volants Fictifs', 'Démoville', '99999', 'les volants fictifs 99999', DEMO_CODE, await hashPassword(DEMO_PASSWORD), now);
+await exec('INSERT INTO clubs(id,name,city,postcode,key,code,admin_pass,created_at) VALUES(1,?,?,?,?,?,?,?)', 'Les Volants Fictifs', 'Démoville', '99999', 'les volants fictifs 99999', DEMO_CODE, await hashPassword(DEMO_PASSWORD), now);
 const P = [
   ['Inès Marchal', 'F', 1480, 1620, 1700], ['Karim Delorme', 'H', 1910, 1750, 1690], ['Soizic Le Bihan', 'F', 1120, 1290, 1310],
   ['Théo Vasseur', 'H', 1350, 1240, 1180], ['Maï Nguyen', 'F', 1650, 1580, 1720], ['Bastien Roux', 'H', 980, 1060, 1010],
   ['Awa Diop', 'F', 860, 940, 900], ['Hugo Perrin', 'H', 1540, 1690, 1610],
 ];
-for (const [i, p] of P.entries()) await exec('INSERT INTO players VALUES(?,1,?,?,NULL,?,?,?,?,1,?)', i + 1, ...p, i % 3 ? 1 : 0, now);
+for (const [i, p] of P.entries()) await exec('INSERT INTO players(id,club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,1,?,?,?,?,?,?,?)', i + 1, ...p, i % 3 ? 1 : 0, now - (i % 2) * 20 * 864e5);
 const M = [
   [40, 'S', [4], [1], [[21, 18], [15, 21], [22, 20]]], [36, 'S', [2], [8], [[21, 16], [21, 14]]], [33, 'D', [1, 5], [2, 8], [[19, 21], [21, 17], [21, 19]]],
   [30, 'M', [1, 2], [5, 8], [[17, 21], [21, 18], [21, 15]]], [26, 'S', [6], [7], [[21, 5], [21, 12]]], [21, 'S', [7], [3], [[18, 21], [21, 19], [23, 21]]],
