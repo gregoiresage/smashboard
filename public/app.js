@@ -1,4 +1,5 @@
 import { winProbability, pairCote, winPoints, BADGES } from '/scoring.js';
+import { mascot, badgeIcon } from '/art.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -10,6 +11,11 @@ const fmtDate = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric',
 const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
 const niceCode = (c) => c.slice(0, 4) + '-' + c.slice(4);
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+
+$('#brand').insertAdjacentHTML('afterbegin', mascot(1));
+const LEVELS = [[600, 'Légende du gymnase'], [300, 'Canon à smashs'], [150, 'Machine à lobs'], [50, 'Terreur du filet'], [0, 'Volant tout neuf']];
+const level = (points) => LEVELS.find(([min]) => points >= min)[1];
+const badgeList = (list, got) => `<ul class="badges">${list.map((b) => `<li class="${got.includes(b.id) ? 'got' : ''}">${badgeIcon(b.id)}<span><strong>${b.name}</strong><span class="small">${got.includes(b.id) ? 'Décroché : ' : 'À faire : '}${b.how}</span></span></li>`).join('')}</ul>`;
 
 const meIn = (id) => Number(localStorage.getItem('me' + id)) || null;
 const setMe = (id, p) => (p ? localStorage.setItem('me' + id, p) : localStorage.removeItem('me' + id));
@@ -51,13 +57,13 @@ const cotesFields = (p = {}) => `
 async function home() {
   const { clubs } = await api('GET', '/me');
   main.innerHTML = `
-    <div class="stack"><h1>Le leaderboard de votre club de badminton</h1>
-      <p class="soft">Déclarez vos matchs entre joueurs du club. Battre mieux classé que soi rapporte plus.</p></div>
+    <div class="hero"><div class="stack"><h1>Qui règne sur le gymnase ?</h1>
+      <p>Le leaderboard des clubs de badminton. Défiez les joueurs de votre club, faites tomber les mieux classés et collectionnez les badges.</p></div>${mascot(1, { crown: true })}</div>
     ${clubs.length ? `<section class="card stack"><h2>Mes clubs</h2><ul class="list">${clubs.map((c) => `<li class="row between"><span><strong>${esc(c.name)}</strong> <span class="soft">${esc(c.city)}</span></span><a class="btn" href="#/club/${c.id}">Ouvrir</a></li>`).join('')}</ul></section>` : ''}
     <div class="grid2">
       <form id="join" class="card stack"><h2>J’ai le code du club</h2>
         <label>Code<input class="code" name="code" required autocomplete="off" autocapitalize="characters" placeholder="ABCD-2345"></label>
-        <p class="error" role="alert"></p><button class="primary">Entrer dans le club</button></form>
+        <p class="error" role="alert"></p><button class="primary">Entrer sur le court</button></form>
       <form id="search" class="card stack"><h2>Trouver ou créer mon club</h2>
         <label>Nom du club ou ville<input name="q" required minlength="2" type="search"></label>
         <p class="error" role="alert"></p><button>Rechercher</button></form>
@@ -108,9 +114,9 @@ async function club(id, tab = '', arg) {
   if (!byId.get(meIn(id))?.active) setMe(id, null);
   const me = byId.get(meIn(id));
   if (!me && tab !== 'reglages') return whoAmI(c);
-  $('#nav').innerHTML = me ? `<a href="#/club/${id}/joueur/${me.id}">${esc(me.name)}</a>` : '';
+  $('#nav').innerHTML = me ? `<a href="#/club/${id}/joueur/${me.id}">${esc(me.name)}${mascot(me.id)}</a>` : '';
   main.innerHTML = `<div class="row between"><div><h1>${esc(c.name)}</h1><p class="soft">${esc(c.city)}, ${plural(c.count, 'joueur')}</p></div>
-      <a class="btn primary" href="#/club/${id}/match">Déclarer un match</a></div>
+      ${tab === 'match' ? '' : `<a class="btn primary" href="#/club/${id}/match">Déclarer un match</a>`}</div>
     <nav class="tabs" aria-label="Club">${TABS.map(([t, l]) => `<a href="#/club/${id}${t && '/' + t}" ${t === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav><div id="body" class="stack"></div>`;
   const ctx = { c, me, byId, body: $('#body'), reload: () => club(id, tab, arg) };
   ({ '': board, matchs: matches, joueurs: players, joueur: player, match: matchForm, reglages: settings }[tab] || board)(ctx, arg);
@@ -130,8 +136,8 @@ const adminFields = '<label>Mot de passe créateur<input name="password" type="p
 
 function whoAmI(c) {
   const list = c.players.filter((p) => p.active);
-  main.innerHTML = `<div class="stack"><h1>Qui êtes-vous ?</h1><p class="soft">${esc(c.name)}. Cet appareil s’en souviendra.</p></div>
-    <div class="grid2"><form id="pick" class="card stack"><h2>Je suis dans la liste</h2><label>Mon nom<select name="p" required><option value="">Choisir</option>${list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="primary">C’est moi</button></form>
+  main.innerHTML = `<div class="stack"><h1>C’est qui, la future légende ?</h1><p class="soft">${esc(c.name)}. Cet appareil s’en souviendra.</p></div>
+    <div class="grid2"><form id="pick" class="card stack"><h2>Je suis déjà dans la liste</h2><label>Mon nom<select name="p" required><option value="">Choisir</option>${list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="primary">C’est moi</button></form>
     <form id="add" class="card stack"><h2>Je n’y suis pas</h2><label>Prénom et nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label>${cotesFields()}<p class="error" role="alert"></p><button>M’ajouter au club</button></form></div>`;
   onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); route(); });
   onSubmit($('#add'), async (f) => { const { id } = await api('POST', `/clubs/${c.id}/players`, f); setMe(c.id, id); route(); });
@@ -141,29 +147,28 @@ function board({ c, me, body, reload }) {
   const seg = (key, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${view[key] === v}">${l}</button>`).join('')}</div>`;
   const ranked = c.players.filter((p) => p.active && p.stats.played).sort((a, b) => b.stats.points - a.stats.points || b.stats.won / b.stats.played - a.stats.won / a.stats.played);
   ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
-  const spot = (p) => (p ? `<a class="${p === ranked[0] ? 'first' : ''}" href="#/club/${c.id}/joueur/${p.id}"><span>${p.rank}${p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e'}</span><span class="pts">${p.stats.points}</span><strong>${esc(p.name)}</strong></a>` : '');
+  const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
+  const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
   body.innerHTML = `<div class="row between">${seg('period', [['month', 'Ce mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>
-    ${ranked.length >= 3 ? `<div class="court"><div class="lines podium">${spot(ranked[1])}${spot(ranked[0])}${spot(ranked[2])}</div></div>` : ''}
-    ${ranked.length ? `<div class="card"><table><thead><tr><th>Rang</th><th>Joueur</th><th class="n opt">Matchs</th><th class="n">Victoires</th><th class="n opt">Badges</th><th class="n">Points</th></tr></thead><tbody>
-      ${ranked.map((p) => `<tr class="${p === me ? 'me' : ''}"><td>${p.rank}</td><td><a href="#/club/${c.id}/joueur/${p.id}">${esc(p.name)}</a>${p.stats.streak >= 3 ? `<br><span class="small soft">${p.stats.streak} victoires de suite</span>` : ''}</td><td class="n opt">${p.stats.played}</td><td class="n">${p.stats.won}</td><td class="n opt">${p.badges.length}</td><td class="n"><strong>${p.stats.points}</strong></td></tr>`).join('')}</tbody></table></div>`
-      : '<div class="card stack"><h2>Aucun match sur cette période</h2><p class="soft">Déclarez le premier pour lancer le classement.</p></div>'}
+    ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}</div>` : ''}
+    ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong> ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(p.badges.length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
+      : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}
     <details class="card"><summary>Comment sont comptés les points ?</summary><div class="stack"><p>Une victoire rapporte de 10 à 50 points : plus l’adversaire est favori d’après les cotes FFBaD, plus elle vaut cher. À cotes égales, elle vaut 30 points.</p><p>Une défaite rapporte 5 points, ou 10 si vous prenez un set. En double et en mixte, la cote d’une paire est la moyenne des deux joueurs, et chacun reçoit les points.</p><p>À partir du 3e match entre les mêmes joueurs en 7 jours, les points sont divisés par deux.</p></div></details>`;
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
 }
 
 const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
 function matchList(ms, c, byId) {
-  return `<ul class="list">${ms.map((m) => `<li class="match"><span class="${m.winner === 'A' ? 'win' : ''}">${names(m.a, byId)}</span><span class="score ${m.winner === 'A' ? 'win' : ''}">${m.sets.map((s) => s[0]).join('  ')}  <span class="soft">+${m.ptsA}</span></span>
-    <span class="${m.winner === 'B' ? 'win' : ''}">${names(m.b, byId)}</span><span class="score ${m.winner === 'B' ? 'win' : ''}">${m.sets.map((s) => s[1]).join('  ')}  <span class="soft">+${m.ptsB}</span></span>
-    <span class="soft small">${DISC[m.disc]}, ${fmtDate(m.played_at)}, déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}</li>`).join('')}</ul>`;
+  const line = (m, side) => { const win = m.winner === side, ids = side === 'A' ? m.a : m.b, k = side === 'A' ? 0 : 1; return `<span class="faces">${ids.map((i) => mascot(i)).join('')}</span><span class="${win ? 'win' : 'lost'}">${names(ids, byId)}</span><span class="score ${win ? 'win' : 'lost'}">${m.sets.map((s) => String(s[k]).padStart(2, '\u2007')).join('  ')}  +${m['pts' + side]}</span>`; };
+  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${DISC[m.disc]}, ${fmtDate(m.played_at)}, déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}</li>`).join('')}</ul>`;
 }
 function matches({ c, byId, body }) {
-  body.innerHTML = c.matches.length ? `<div class="card">${matchList(c.matches, c, byId)}</div>` : '<p class="soft">Aucun match déclaré pour l’instant.</p>';
+  body.innerHTML = c.matches.length ? `<div class="card">${matchList(c.matches, c, byId)}</div>` : `<div class="card who">${mascot(3)}<div class="stack"><h2>Silence dans le gymnase</h2><p class="soft">Aucun match déclaré pour l’instant. Qui se lance ?</p></div></div>`;
 }
 
 function players({ c, body }) {
   body.innerHTML = `<div class="card"><table><thead><tr><th>Joueur</th><th class="n">Simple</th><th class="n">Double</th><th class="n">Mixte</th><th class="opt">Cotes</th></tr></thead><tbody>
-    ${c.players.filter((p) => p.active).map((p) => `<tr><td><a href="#/club/${c.id}/joueur/${p.id}">${esc(p.name)}</a></td><td class="n">${p.cote_s}</td><td class="n">${p.cote_d}</td><td class="n">${p.cote_m}</td><td class="opt small soft">${p.verified ? 'Vérifiées' : 'Déclarées'} le ${fmtDate(p.cote_at)}</td></tr>`).join('')}</tbody></table></div>
+    ${c.players.filter((p) => p.active).map((p) => `<tr><td><a href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id)}${esc(p.name)}</a></td><td class="n">${p.cote_s}</td><td class="n">${p.cote_d}</td><td class="n">${p.cote_m}</td><td class="opt small soft">${p.verified ? 'Vérifiées' : 'Déclarées'} le ${fmtDate(p.cote_at)}</td></tr>`).join('')}</tbody></table></div>
     <details class="card"><summary>Ajouter un joueur</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60"></label>${cotesFields()}<p class="error" role="alert"></p><button>Ajouter le joueur</button></form></details>`;
   onSubmit($('#add'), async (f) => { await api('POST', `/clubs/${c.id}/players`, f); toast(`${f.name} est dans la liste.`); route(); });
 }
@@ -172,9 +177,9 @@ function player({ c, me, byId, body, reload }, pid) {
   const p = byId.get(Number(pid));
   if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
   const ms = c.matches.filter((m) => [...m.a, ...m.b].includes(p.id));
-  body.innerHTML = `<div class="card stack"><h2>${esc(p.name)}</h2><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${p.cote_s}</b>simple</span><span><b>${p.cote_d}</b>double</span><span><b>${p.cote_m}</b>mixte</span></div>
-      <p class="soft small">Cotes ${p.verified ? 'vérifiées par le créateur' : 'déclarées'} le ${fmtDate(p.cote_at)}. Points et victoires : période choisie dans le classement.</p></div>
-    <section class="stack"><h2>Badges : ${p.badges.length} sur ${BADGES.length}</h2><ul class="badges">${BADGES.map((b) => `<li class="${p.badges.includes(b.id) ? 'got' : ''}"><strong>${b.name}</strong><span class="small">${p.badges.includes(b.id) ? 'Obtenu : ' : ''}${b.how}</span></li>`).join('')}</ul></section>
+  body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2><p>${level(p.stats.points)}</p></div><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${p.cote_s}</b>simple</span><span><b>${p.cote_d}</b>double</span><span><b>${p.cote_m}</b>mixte</span></div>
+      <p class="soft small">Cotes ${p.verified ? 'vérifiées par le créateur' : 'déclarées'} le ${fmtDate(p.cote_at)}. Points et victoires : période choisie dans le classement.</p></div></div>
+    <section class="stack"><h2>Badges : ${p.badges.length} sur ${BADGES.length}</h2>${badgeList(BADGES, p.badges)}</section>
     ${ms.length ? `<section class="card"><h2>Derniers matchs</h2>${matchList(ms.slice(0, 20), c, byId)}</section>` : ''}
     ${p.active && (p === me || c.admin) ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
     <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
@@ -202,12 +207,15 @@ function matchForm({ c, me, byId, body }, mid) {
   const ids = (s) => [sel[s + 1], disc === 'S' ? null : sel[s + 2]].filter(Boolean);
   const odds = () => {
     const [a, b] = ['a', 'b'].map((s) => ids(s).map((i) => byId.get(i)[COL[disc]])), n = disc === 'S' ? 1 : 2;
-    if (a.length < n || b.length < n) { $('.odds').textContent = 'Choisissez les joueurs pour voir les chances de chacun.'; return; }
+    for (const s of ['a', 'b']) $(`#${s.toUpperCase()} .faces`).innerHTML = ids(s).map((i) => mascot(i)).join('');
+    if (a.length < n || b.length < n) { $('.odds').textContent = 'Qui s’y colle ? Choisissez les joueurs pour voir les pronostics.'; return; }
     const p = winProbability(pairCote(a), pairCote(b));
-    $('.odds').textContent = `Gauche : ${Math.round(p * 100)} % de chances, victoire à +${winPoints(p)}. Droite : ${Math.round((1 - p) * 100)} %, victoire à +${winPoints(1 - p)}.`;
+    const gap = Math.abs(p - 0.5);
+    $('.odds').innerHTML = `<strong>${gap < 0.06 ? 'Ça va se jouer au filet !' : gap < 0.2 ? 'Léger avantage à ' + (p > 0.5 ? 'gauche' : 'droite') : gap < 0.35 ? 'Exploit en vue à ' + (p > 0.5 ? 'droite' : 'gauche') + ' ?' : 'David contre Goliath !'}</strong>
+      <span>Gauche : ${Math.round(p * 100)} %, +${winPoints(p)} si victoire</span><span>Droite : ${Math.round((1 - p) * 100)} %, +${winPoints(1 - p)} si victoire</span>`;
   };
   const draw = () => {
-    for (const s of ['a', 'b']) $('#' + s.toUpperCase()).innerHTML = pick(s + '1', disc === 'S' ? 'Joueur' : 'Joueur 1') + (disc === 'S' ? '' : pick(s + '2', 'Joueur 2'));
+    for (const s of ['a', 'b']) $('#' + s.toUpperCase()).innerHTML = '<div class="faces"></div>' + pick(s + '1', disc === 'S' ? 'Joueur' : 'Joueur 1') + (disc === 'S' ? '' : pick(s + '2', 'Joueur 2'));
     $$('[data-d]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.d === disc));
     $$('[data-t]').forEach((b) => b.setAttribute('aria-pressed', Number(b.dataset.t) === target));
     $$('.halves select').forEach((x) => x.addEventListener('change', () => { sel[x.name] = Number(x.value) || undefined; odds(); }));
@@ -218,11 +226,41 @@ function matchForm({ c, me, byId, body }, mid) {
   draw();
   onSubmit($('form', body), async (f) => {
     const sets = [0, 1, 2].filter((i) => f[`s${i}0`] !== '' || f[`s${i}1`] !== '').map((i) => [0, 1].map((s) => (f[`s${i}${s}`] === '' ? null : Number(f[`s${i}${s}`]))));
-    await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me.id, disc, target, a: ids('a'), b: ids('b'), sets, played_at: f.played_at });
-    toast(old ? 'Match corrigé.' : 'Match enregistré.');
+    const saved = await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me.id, disc, target, a: ids('a'), b: ids('b'), sets, played_at: f.played_at });
     location.hash = `#/club/${c.id}/matchs`;
+    if (old) toast('Match corrigé.'); else await celebrate(c, saved.id, me.id);
   });
   onClick('#del', async () => { if (!confirm('Supprimer ce match ? C’est définitif.')) return; await api('DELETE', `/clubs/${c.id}/matches/${old.id}`); location.hash = `#/club/${c.id}/matchs`; });
+}
+
+/** Écran de fin de match : vainqueurs, points et badges gagnés à l'instant. */
+async function celebrate(before, matchId, meId) {
+  const c = await api('GET', `/clubs/${before.id}`), m = c.matches.find((x) => x.id === matchId);
+  if (!m) { toast('Match enregistré.'); return; }
+  const byId = new Map(c.players.map((p) => [p.id, p])), side = m.winner, winners = side === 'A' ? m.a : m.b;
+  const chance = side === 'A' ? m.prob_a : 1 - m.prob_a, mine = [...m.a, ...m.b].includes(meId), won = winners.includes(meId);
+  const title = chance <= 0.3 ? 'Hold-up !' : mine && !won ? 'Ouille !' : 'Smash !';
+  const line = mine && !won ? `La revanche est déjà dans l’air. Vous gagnez quand même +${side === 'A' ? m.ptsB : m.ptsA}.` : chance <= 0.3 ? 'Personne ne l’avait vu venir.' : chance >= 0.75 ? 'Sans trembler.' : 'Quel match !';
+  const fresh = [...m.a, ...m.b].flatMap((id) => {
+    const had = before.players.find((p) => p.id === id)?.badges || [];
+    return byId.get(id).badges.filter((b) => !had.includes(b)).map((b) => ({ who: byId.get(id).name, ...BADGES.find((x) => x.id === b) }));
+  });
+  const d = document.createElement('dialog');
+  d.setAttribute('aria-labelledby', 'fin');
+  d.innerHTML = `<div class="stack"><h2 id="fin" tabindex="-1" autofocus>${title}</h2><div class="faces">${winners.map((i) => mascot(i, { crown: true })).join('')}</div>
+    <p class="gain">${names(winners, byId)} : +${m['pts' + side]}</p><p>${line}</p>
+    ${fresh.length ? `<p><strong>${fresh.length > 1 ? 'Nouveaux badges' : 'Nouveau badge'}</strong></p><ul class="badges">${fresh.map((b) => `<li class="got">${badgeIcon(b.id)}<span><strong>${b.name}</strong><span class="small">${esc(b.who)}</span></span></li>`).join('')}</ul>` : ''}
+    <button class="primary">Au suivant !</button></div>`;
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) for (let i = 0; i < 28; i++) {
+    const f = document.createElement('i');
+    f.className = 'feather';
+    f.style.cssText = `left:${Math.random() * 100}%;background:${['#fff', '#ffc928', '#ff7a6b', '#2fc49a'][i % 4]};animation-duration:${2 + Math.random() * 2.5}s;animation-delay:${Math.random()}s;--dx:${Math.random() * 160 - 80}px;--rot:${Math.random() * 900 - 450}deg`;
+    d.append(f);
+  }
+  document.body.append(d);
+  $('button', d).addEventListener('click', () => d.close());
+  d.addEventListener('close', () => d.remove());
+  d.showModal();
 }
 
 /** Lit une liste collée ou un CSV : avec en-têtes reconnus, sinon Nom ; Sexe ; Simple ; Double ; Mixte ; Licence. */
