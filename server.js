@@ -218,8 +218,8 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     const A = await side(body.a), B = await side(body.b), ids = [...A, ...B].map((p) => p.id);
     if (new Set(ids).size !== ids.length) fail(400, 'Un joueur ne peut apparaître qu’une fois.');
     if (disc === 'M' && ![A, B].every((s) => s[0].gender !== s[1].gender)) fail(400, 'En mixte, chaque paire réunit une femme et un homme.');
-    const target = Number(body.target) === 15 ? 15 : 21;
-    const winner = rules.matchWinner(body.sets, target) || fail(400, 'Ce score n’est pas celui d’un match terminé en 2 sets gagnants.');
+    const target = old?.target || 15; // sets de 15 ; un ancien match en 21 garde son format
+    const winner = rules.matchWinner(body.sets, target) || fail(400, `Ce score n’est pas celui d’un match terminé en 2 sets gagnants de ${target} points.`);
     const played = Date.parse(body.played_at);
     if (!Number.isFinite(played) || played > Date.now() + DAY || played < Date.now() - 366 * DAY) fail(400, 'La date du match n’est pas valide.');
     const col = { S: 'cote_s', D: 'cote_d', M: 'cote_m' }[disc];

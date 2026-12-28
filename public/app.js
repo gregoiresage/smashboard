@@ -234,7 +234,7 @@ function matchForm({ c, me, byId, body }, mid) {
   const old = mid ? c.matches.find((m) => m.id === Number(mid) && m.canEdit) : null;
   if (mid && !old) { body.innerHTML = '<p>Ce match n’est pas modifiable depuis cet appareil.</p>'; return; }
   if (!me) { body.innerHTML = `<p>Choisissez d’abord <a href="#/club/${c.id}">votre nom</a>.</p>`; return; }
-  let disc = old?.disc || 'S', target = old?.target || 21;
+  let disc = old?.disc || 'S';
   const sel = { a1: old?.a[0] ?? me.id, a2: old?.a[1], b1: old?.b[0], b2: old?.b[1] };
   const options = (v) => `<option value="">Choisir</option>` + c.players.filter((p) => p.active || p.id === v).map((p) => `<option value="${p.id}" ${p.id === v ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const pick = (k, label) => `<label>${label}<select name="${k}" required>${options(sel[k])}</select></label>`;
@@ -242,7 +242,7 @@ function matchForm({ c, me, byId, body }, mid) {
     <div class="seg" role="group" aria-label="Discipline">${Object.entries(DISC).map(([k, l]) => `<button type="button" data-d="${k}">${l}</button>`).join('')}</div>
     <div class="court"><div class="lines halves"><div id="A"></div><div id="B"></div></div><p class="odds" aria-live="polite"></p></div>
     <div id="cotes"></div>
-    <div class="row between"><h2>Score</h2><div class="seg" role="group" aria-label="Format">${[21, 15].map((t) => `<button type="button" data-t="${t}">Sets de ${t}</button>`).join('')}</div></div>
+    <div><h2>Score</h2><p class="soft small">2 sets gagnants de ${old?.target || 15} points.</p></div>
     <div class="sets">${[0, 1, 2].map((i) => `<div class="set"><span>${i + 1}${i ? 'e' : 'er'} set</span>${[0, 1].map((s) => `<input name="s${i}${s}" type="number" inputmode="numeric" min="0" max="30" aria-label="Set ${i + 1}, ${s ? 'camp de droite' : 'camp de gauche'}" value="${old?.sets[i]?.[s] ?? ''}" ${i < 2 ? 'required' : ''}>`).join('<span>-</span>')}</div>`).join('')}</div>
     <p class="soft small">Laissez le 3e set vide si le match s’est fini en deux.</p>
     <label>Date<input name="played_at" type="date" required max="${today()}" value="${old ? new Date(old.played_at).toISOString().slice(0, 10) : today()}"></label>
@@ -288,17 +288,15 @@ function matchForm({ c, me, byId, body }, mid) {
   const draw = () => {
     for (const s of ['a', 'b']) $('#' + s.toUpperCase()).innerHTML = '<div class="faces"></div>' + pick(s + '1', disc === 'S' ? 'Joueur' : 'Joueur 1') + (disc === 'S' ? '' : pick(s + '2', 'Joueur 2'));
     $$('[data-d]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.d === disc));
-    $$('[data-t]').forEach((b) => b.setAttribute('aria-pressed', Number(b.dataset.t) === target));
     $$('.halves select').forEach((x) => x.addEventListener('change', () => { sel[x.name] = Number(x.value) || undefined; cotes(); odds(); }));
     cotes(); odds();
   };
   $$('[data-d]').forEach((b) => b.addEventListener('click', () => { disc = b.dataset.d; draw(); }));
-  $$('[data-t]').forEach((b) => b.addEventListener('click', () => { target = Number(b.dataset.t); draw(); }));
   draw();
   onSubmit($('form', body), async (f) => {
     const sets = [0, 1, 2].filter((i) => f[`s${i}0`] !== '' || f[`s${i}1`] !== '').map((i) => [0, 1].map((s) => (f[`s${i}${s}`] === '' ? null : Number(f[`s${i}${s}`]))));
     if (reading.size) { await Promise.all(reading.values()); if (!$('form', body).reportValidity()) return; }
-    const saved = await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me.id, disc, target, a: ids('a'), b: ids('b'), sets, played_at: f.played_at,
+    const saved = await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me.id, disc, a: ids('a'), b: ids('b'), sets, played_at: f.played_at,
       cotes: Object.fromEntries([...ids('a'), ...ids('b')].filter((i) => typed[key(i)] != null).map((i) => [i, typed[key(i)]])) });
     location.hash = `#/club/${c.id}/matchs`;
     if (old) toast('Match corrigé.'); else await celebrate(c, saved.id, me.id);

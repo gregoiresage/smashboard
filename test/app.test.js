@@ -107,7 +107,7 @@ test('parcours complet', async (t) => {
   assert.equal((await yann('GET', at + '/ffbad/roster')).players[2].minor, 'yes', 'ancienne liste relue');
   const luc = (await yann('GET', at)).players.find((p) => p.name === 'Luc TEST');
   assert.equal(luc.at_s, 0, 'cotes pas encore lues');
-  const game = { me: q2.player_id, disc: 'S', a: [q2.player_id], b: [luc.id], sets: [[21, 1], [21, 1]], played_at: new Date().toISOString().slice(0, 10) };
+  const game = { me: q2.player_id, disc: 'S', a: [q2.player_id], b: [luc.id], sets: [[15, 1], [15, 1]], played_at: new Date().toISOString().slice(0, 10) };
   assert.equal((await yann('POST', at + '/matches', game)).status, 400, 'cote inconnue');
   ffbadDown = true;
   assert.equal((await yann('POST', `${at}/ffbad/refresh/${luc.id}`)).status, 502);
@@ -129,14 +129,18 @@ test('parcours complet', async (t) => {
   assert.equal(max.find((p) => p.name === 'ana' || p.name === 'Ana').cote_d, 1500, 'cote vide : la plus basse connue');
   assert.equal(max.find((p) => p.name === 'Max').cote_s, 400);
 
-  const match = { me: anaId, disc: 'S', a: [lea], b: [anaId], sets: [[21, 10], [21, 12]], played_at: new Date().toISOString().slice(0, 10) };
+  const match = { me: anaId, disc: 'S', a: [lea], b: [anaId], sets: [[15, 10], [15, 12]], played_at: new Date().toISOString().slice(0, 10) };
   const { id: mid } = await ana('POST', `/clubs/${id}/matches`, match);
   assert.equal((await bob('DELETE', `/clubs/${id}/matches/${mid}`)).status, 403, 'autre appareil');
   let view = await bob('GET', `/clubs/${id}?period=season`);
   assert.equal(view.matches[0].session, undefined, 'session jamais exposée');
   assert.ok(view.players.find((p) => p.id === lea).badges.includes('geant'));
   assert.ok(view.players.find((p) => p.id === lea).stats.points > 40);
-  assert.equal((await ana('PATCH', `/clubs/${id}/matches/${mid}`, { ...match, sets: [[10, 21], [12, 21]] })).status, 200);
+  assert.equal((await ana('PATCH', `/clubs/${id}/matches/${mid}`, { ...match, sets: [[10, 15], [12, 15]] })).status, 200);
+  // sets de 15 seulement, sauf pour corriger un ancien match en 21
+  assert.equal((await ana('POST', `/clubs/${id}/matches`, { ...match, target: 21, sets: [[21, 10], [21, 12]] })).status, 400);
+  await db.execute(`UPDATE matches SET target=21 WHERE id=${mid}`);
+  assert.equal((await ana('PATCH', `/clubs/${id}/matches/${mid}`, { ...match, sets: [[10, 21], [12, 21]] })).status, 200, 'ancien format gardé');
   assert.equal((await bob('GET', `/clubs/${id}`)).matches[0].winner, 'B');
   assert.equal((await ana('POST', `/clubs/${id}/matches`, { ...match, disc: 'M', a: [lea, anaId], b: [anaId, lea] })).status, 400);
 
