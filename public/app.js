@@ -1,0 +1,285 @@
+import { winProbability, pairCote, winPoints, BADGES } from '/scoring.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const main = $('#main');
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const DISC = { S: 'Simple', D: 'Double', M: 'Mixte' };
+const COL = { S: 'cote_s', D: 'cote_d', M: 'cote_m' };
+const fmtDate = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+const niceCode = (c) => c.slice(0, 4) + '-' + c.slice(4);
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+
+const meIn = (id) => Number(localStorage.getItem('me' + id)) || null;
+const setMe = (id, p) => (p ? localStorage.setItem('me' + id, p) : localStorage.removeItem('me' + id));
+
+async function api(method, path, body) {
+  let res;
+  try { res = await fetch('/api' + path, { method, headers: body || method !== 'GET' ? { 'Content-Type': 'application/json' } : {}, body: method === 'GET' ? undefined : JSON.stringify(body || {}) }); }
+  catch { throw new Error('Connexion impossible. Vérifiez votre réseau.'); }
+  const data = await res.json().catch(() => ({ error: 'Réponse illisible du serveur.' }));
+  if (!res.ok) throw Object.assign(new Error(data.error), data);
+  return data;
+}
+
+let toastTimer;
+function toast(t) { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($('#toast').textContent = ''), 4000); }
+
+/** Branche un formulaire : bloque le double envoi et affiche l'erreur sur place. */
+function onSubmit(form, fn) {
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button:not([type=button])', form), err = $('.error', form);
+    btn.disabled = true; if (err) err.textContent = '';
+    try { await fn(Object.fromEntries(new FormData(form))); }
+    catch (x) { if (err) err.textContent = x.message; else toast(x.message); }
+    finally { btn.disabled = false; }
+  });
+}
+const onClick = (sel, fn) => $$(sel).forEach((b) => b.addEventListener('click', async () => {
+  b.disabled = true;
+  try { await fn(b); } catch (e) { toast(e.message); } finally { b.disabled = false; }
+}));
+
+const cotesFields = (p = {}) => `
+  <label>Tableau<select name="gender" required><option value="">Choisir</option><option value="F" ${p.gender === 'F' ? 'selected' : ''}>Femme</option><option value="H" ${p.gender === 'H' ? 'selected' : ''}>Homme</option></select></label>
+  <div class="grid3">${['s', 'd', 'm'].map((k) => `<label>${DISC[k.toUpperCase()]}<input name="cote_${k}" type="number" inputmode="numeric" min="400" max="4000" placeholder="400" value="${esc(p['cote_' + k])}"></label>`).join('')}</div>
+  <p class="soft small">Vos cotes figurent sur <a href="https://www.myffbad.fr/recherche/joueur" target="_blank" rel="noopener">MyFFBaD</a>. Une case vide prend votre cote la plus basse, ou 400 si vous n’en avez aucune.</p>`;
+
+// ---------- Accueil ----------
+async function home() {
+  const { clubs } = await api('GET', '/me');
+  main.innerHTML = `
+    <div class="stack"><h1>Le leaderboard de votre club de badminton</h1>
+      <p class="soft">Déclarez vos matchs entre joueurs du club. Battre mieux classé que soi rapporte plus.</p></div>
+    ${clubs.length ? `<section class="card stack"><h2>Mes clubs</h2><ul class="list">${clubs.map((c) => `<li class="row between"><span><strong>${esc(c.name)}</strong> <span class="soft">${esc(c.city)}</span></span><a class="btn" href="#/club/${c.id}">Ouvrir</a></li>`).join('')}</ul></section>` : ''}
+    <div class="grid2">
+      <form id="join" class="card stack"><h2>J’ai le code du club</h2>
+        <label>Code<input class="code" name="code" required autocomplete="off" autocapitalize="characters" placeholder="ABCD-2345"></label>
+        <p class="error" role="alert"></p><button class="primary">Entrer dans le club</button></form>
+      <form id="search" class="card stack"><h2>Trouver ou créer mon club</h2>
+        <label>Nom du club ou ville<input name="q" required minlength="2" type="search"></label>
+        <p class="error" role="alert"></p><button>Rechercher</button></form>
+    </div><section id="results" aria-live="polite"></section>`;
+  onSubmit($('#join'), async (f) => { const { id } = await api('POST', '/join', f); location.hash = `#/club/${id}`; });
+  onSubmit($('#search'), async ({ q }) => {
+    const { results, apiDown } = await api('GET', '/search?q=' + encodeURIComponent(q));
+    $('#results').innerHTML = `<div class="card stack"><h2>${results.length ? 'Clubs trouvés' : 'Aucun club trouvé'}</h2>
+      ${apiDown ? '<p class="error">L’annuaire public ne répond pas. Seuls les clubs déjà créés ici sont affichés.</p>' : ''}
+      <ul class="list">${results.map((c, i) => `<li class="row between"><span><strong>${esc(c.name)}</strong><br><span class="soft small">${esc(c.postcode)} ${esc(c.city)}</span></span>
+        ${c.club_id ? `<a class="btn" href="#/club/${c.club_id}">Rejoindre</a>` : `<button data-new="${i}">Créer le leaderboard</button>`}</li>`).join('')}</ul>
+      <div class="row between"><span class="soft">Votre club n’apparaît pas ?</span><button data-new="">L’ajouter à la main</button></div></div>`;
+    onClick('[data-new]', (b) => { draft = b.dataset.new === '' ? null : results[b.dataset.new]; location.hash = '#/creer'; });
+  });
+}
+
+let draft = null;
+function create() {
+  main.innerHTML = `<form class="card stack"><h1>Créer le leaderboard</h1>
+    ${draft ? `<p><strong>${esc(draft.name)}</strong>, ${esc(draft.postcode)} ${esc(draft.city)}</p>` : `
+      <label>Nom du club<input name="name" required maxlength="120"></label>
+      <div class="grid2"><label>Ville<input name="city" required maxlength="80"></label><label>Code postal<input name="postcode" required inputmode="numeric" pattern="[0-9]{5}"></label></div>`}
+    <h2>Vous</h2><label>Prénom et nom<input name="player" required minlength="2" maxlength="60" autocomplete="name"></label>${cotesFields()}
+    <h2>Accès créateur</h2><label>Mot de passe<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum. Il ouvre les réglages du club sur un autre appareil. Il ne peut pas être récupéré : notez-le.</small></label>
+    <p class="error" role="alert"></p><button class="primary">Créer le leaderboard</button></form>`;
+  onSubmit($('form'), async (f) => {
+    try {
+      const r = await api('POST', '/clubs', { ...f, siren: draft?.siren });
+      setMe(r.id, r.player_id);
+      location.hash = `#/club/${r.id}/reglages`;
+    } catch (e) { if (e.club_id) { location.hash = `#/club/${e.club_id}`; toast(e.message); } else throw e; }
+  });
+}
+
+async function joinLink(code) {
+  try { const { id } = await api('POST', '/join', { code }); location.replace(`#/club/${id}`); }
+  catch (e) { await home(); toast(e.message); }
+}
+
+// ---------- Club ----------
+const view = { period: 'season', disc: '' };
+const TABS = [['', 'Classement'], ['matchs', 'Matchs'], ['joueurs', 'Joueurs'], ['reglages', 'Réglages']];
+
+async function club(id, tab = '', arg) {
+  const c = await api('GET', `/clubs/${id}?${new URLSearchParams(view)}`);
+  if (!c.member) return gate(c);
+  const byId = new Map(c.players.map((p) => [p.id, p]));
+  if (!byId.get(meIn(id))?.active) setMe(id, null);
+  const me = byId.get(meIn(id));
+  if (!me && tab !== 'reglages') return whoAmI(c);
+  $('#nav').innerHTML = me ? `<a href="#/club/${id}/joueur/${me.id}">${esc(me.name)}</a>` : '';
+  main.innerHTML = `<div class="row between"><div><h1>${esc(c.name)}</h1><p class="soft">${esc(c.city)}, ${plural(c.count, 'joueur')}</p></div>
+      <a class="btn primary" href="#/club/${id}/match">Déclarer un match</a></div>
+    <nav class="tabs" aria-label="Club">${TABS.map(([t, l]) => `<a href="#/club/${id}${t && '/' + t}" ${t === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav><div id="body" class="stack"></div>`;
+  const ctx = { c, me, byId, body: $('#body'), reload: () => club(id, tab, arg) };
+  ({ '': board, matchs: matches, joueurs: players, joueur: player, match: matchForm, reglages: settings }[tab] || board)(ctx, arg);
+}
+
+function gate(c) {
+  main.innerHTML = `<div class="stack"><h1>${esc(c.name)}</h1><p class="soft">${esc(c.city)}, ${plural(c.count, 'joueur')}. Ce club a déjà son leaderboard.</p></div>
+    <div class="grid2"><form id="join" class="card stack"><h2>Rejoindre avec le code</h2><label>Code du club<input class="code" name="code" required autocomplete="off" placeholder="ABCD-2345"></label><p class="error" role="alert"></p><button class="primary">Entrer dans le club</button></form>
+    <form id="contact" class="card stack"><h2>Contacter le créateur</h2><label>Votre nom<input name="name" required minlength="2" maxlength="60"></label><label>E-mail ou téléphone<input name="contact" required minlength="5" maxlength="120"><small>Pour que le créateur puisse vous répondre.</small></label>
+      <label>Message<textarea name="message" required maxlength="1000" rows="3">Bonjour, je joue au club. Pouvez-vous m’envoyer le code ?</textarea></label><p class="error" role="alert"></p><button>Envoyer le message</button></form></div>
+    <details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form></details>`;
+  onSubmit($('#join'), async (f) => { const { id } = await api('POST', '/join', f); if (id === c.id) route(); else location.hash = `#/club/${id}`; });
+  onSubmit($('#contact'), async (f) => { await api('POST', `/clubs/${c.id}/contact`, f); $('#contact').innerHTML = '<h2>Message envoyé</h2><p>Le créateur le verra dans ses réglages.</p>'; });
+  onSubmit($('#admin'), async (f) => { await api('POST', `/clubs/${c.id}/admin`, f); route(); });
+}
+const adminFields = '<label>Mot de passe créateur<input name="password" type="password" required autocomplete="current-password"></label><p class="error" role="alert"></p><button>Ouvrir l’accès créateur</button>';
+
+function whoAmI(c) {
+  const list = c.players.filter((p) => p.active);
+  main.innerHTML = `<div class="stack"><h1>Qui êtes-vous ?</h1><p class="soft">${esc(c.name)}. Cet appareil s’en souviendra.</p></div>
+    <div class="grid2"><form id="pick" class="card stack"><h2>Je suis dans la liste</h2><label>Mon nom<select name="p" required><option value="">Choisir</option>${list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="primary">C’est moi</button></form>
+    <form id="add" class="card stack"><h2>Je n’y suis pas</h2><label>Prénom et nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label>${cotesFields()}<p class="error" role="alert"></p><button>M’ajouter au club</button></form></div>`;
+  onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); route(); });
+  onSubmit($('#add'), async (f) => { const { id } = await api('POST', `/clubs/${c.id}/players`, f); setMe(c.id, id); route(); });
+}
+
+function board({ c, me, body, reload }) {
+  const seg = (key, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${view[key] === v}">${l}</button>`).join('')}</div>`;
+  const ranked = c.players.filter((p) => p.active && p.stats.played).sort((a, b) => b.stats.points - a.stats.points || b.stats.won / b.stats.played - a.stats.won / a.stats.played);
+  ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
+  const spot = (p) => (p ? `<a class="${p === ranked[0] ? 'first' : ''}" href="#/club/${c.id}/joueur/${p.id}"><span>${p.rank}${p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e'}</span><span class="pts">${p.stats.points}</span><strong>${esc(p.name)}</strong></a>` : '');
+  body.innerHTML = `<div class="row between">${seg('period', [['month', 'Ce mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>
+    ${ranked.length >= 3 ? `<div class="court"><div class="lines podium">${spot(ranked[1])}${spot(ranked[0])}${spot(ranked[2])}</div></div>` : ''}
+    ${ranked.length ? `<div class="card"><table><thead><tr><th>Rang</th><th>Joueur</th><th class="n opt">Matchs</th><th class="n">Victoires</th><th class="n opt">Badges</th><th class="n">Points</th></tr></thead><tbody>
+      ${ranked.map((p) => `<tr class="${p === me ? 'me' : ''}"><td>${p.rank}</td><td><a href="#/club/${c.id}/joueur/${p.id}">${esc(p.name)}</a>${p.stats.streak >= 3 ? `<br><span class="small soft">${p.stats.streak} victoires de suite</span>` : ''}</td><td class="n opt">${p.stats.played}</td><td class="n">${p.stats.won}</td><td class="n opt">${p.badges.length}</td><td class="n"><strong>${p.stats.points}</strong></td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="card stack"><h2>Aucun match sur cette période</h2><p class="soft">Déclarez le premier pour lancer le classement.</p></div>'}
+    <details class="card"><summary>Comment sont comptés les points ?</summary><div class="stack"><p>Une victoire rapporte de 10 à 50 points : plus l’adversaire est favori d’après les cotes FFBaD, plus elle vaut cher. À cotes égales, elle vaut 30 points.</p><p>Une défaite rapporte 5 points, ou 10 si vous prenez un set. En double et en mixte, la cote d’une paire est la moyenne des deux joueurs, et chacun reçoit les points.</p><p>À partir du 3e match entre les mêmes joueurs en 7 jours, les points sont divisés par deux.</p></div></details>`;
+  onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
+}
+
+const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
+function matchList(ms, c, byId) {
+  return `<ul class="list">${ms.map((m) => `<li class="match"><span class="${m.winner === 'A' ? 'win' : ''}">${names(m.a, byId)}</span><span class="score ${m.winner === 'A' ? 'win' : ''}">${m.sets.map((s) => s[0]).join('  ')}  <span class="soft">+${m.ptsA}</span></span>
+    <span class="${m.winner === 'B' ? 'win' : ''}">${names(m.b, byId)}</span><span class="score ${m.winner === 'B' ? 'win' : ''}">${m.sets.map((s) => s[1]).join('  ')}  <span class="soft">+${m.ptsB}</span></span>
+    <span class="soft small">${DISC[m.disc]}, ${fmtDate(m.played_at)}, déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}</li>`).join('')}</ul>`;
+}
+function matches({ c, byId, body }) {
+  body.innerHTML = c.matches.length ? `<div class="card">${matchList(c.matches, c, byId)}</div>` : '<p class="soft">Aucun match déclaré pour l’instant.</p>';
+}
+
+function players({ c, body }) {
+  body.innerHTML = `<div class="card"><table><thead><tr><th>Joueur</th><th class="n">Simple</th><th class="n">Double</th><th class="n">Mixte</th><th class="opt">Cotes</th></tr></thead><tbody>
+    ${c.players.filter((p) => p.active).map((p) => `<tr><td><a href="#/club/${c.id}/joueur/${p.id}">${esc(p.name)}</a></td><td class="n">${p.cote_s}</td><td class="n">${p.cote_d}</td><td class="n">${p.cote_m}</td><td class="opt small soft">${p.verified ? 'Vérifiées' : 'Déclarées'} le ${fmtDate(p.cote_at)}</td></tr>`).join('')}</tbody></table></div>
+    <details class="card"><summary>Ajouter un joueur</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60"></label>${cotesFields()}<p class="error" role="alert"></p><button>Ajouter le joueur</button></form></details>`;
+  onSubmit($('#add'), async (f) => { await api('POST', `/clubs/${c.id}/players`, f); toast(`${f.name} est dans la liste.`); route(); });
+}
+
+function player({ c, me, byId, body, reload }, pid) {
+  const p = byId.get(Number(pid));
+  if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
+  const ms = c.matches.filter((m) => [...m.a, ...m.b].includes(p.id));
+  body.innerHTML = `<div class="card stack"><h2>${esc(p.name)}</h2><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${p.cote_s}</b>simple</span><span><b>${p.cote_d}</b>double</span><span><b>${p.cote_m}</b>mixte</span></div>
+      <p class="soft small">Cotes ${p.verified ? 'vérifiées par le créateur' : 'déclarées'} le ${fmtDate(p.cote_at)}. Points et victoires : période choisie dans le classement.</p></div>
+    <section class="stack"><h2>Badges : ${p.badges.length} sur ${BADGES.length}</h2><ul class="badges">${BADGES.map((b) => `<li class="${p.badges.includes(b.id) ? 'got' : ''}"><strong>${b.name}</strong><span class="small">${p.badges.includes(b.id) ? 'Obtenu : ' : ''}${b.how}</span></li>`).join('')}</ul></section>
+    ${ms.length ? `<section class="card"><h2>Derniers matchs</h2>${matchList(ms.slice(0, 20), c, byId)}</section>` : ''}
+    ${p.active && (p === me || c.admin) ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
+    <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
+  if ($('#edit')) onSubmit($('#edit'), async (f) => { await api('PATCH', `/clubs/${c.id}/players/${p.id}`, f); toast('Cotes enregistrées. Elles comptent pour les prochains matchs.'); await reload(); });
+  onClick('#switch', () => { setMe(c.id, null); location.hash = `#/club/${c.id}`; });
+  onClick('#del', async () => { if (!confirm(`Retirer ${p.name} ? Ses matchs restent, sans son nom. C’est définitif.`)) return; await api('DELETE', `/clubs/${c.id}/players/${p.id}`); location.hash = `#/club/${c.id}/joueurs`; });
+}
+
+function matchForm({ c, me, byId, body }, mid) {
+  const old = mid ? c.matches.find((m) => m.id === Number(mid) && m.canEdit) : null;
+  if (mid && !old) { body.innerHTML = '<p>Ce match n’est pas modifiable depuis cet appareil.</p>'; return; }
+  if (!me) { body.innerHTML = `<p>Choisissez d’abord <a href="#/club/${c.id}">votre nom</a>.</p>`; return; }
+  let disc = old?.disc || 'S', target = old?.target || 21;
+  const sel = { a1: old?.a[0] ?? me.id, a2: old?.a[1], b1: old?.b[0], b2: old?.b[1] };
+  const options = (v) => `<option value="">Choisir</option>` + c.players.filter((p) => p.active || p.id === v).map((p) => `<option value="${p.id}" ${p.id === v ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const pick = (k, label) => `<label>${label}<select name="${k}" required>${options(sel[k])}</select></label>`;
+  body.innerHTML = `<form class="card stack"><h2>${old ? 'Corriger le match' : 'Déclarer un match'}</h2>
+    <div class="seg" role="group" aria-label="Discipline">${Object.entries(DISC).map(([k, l]) => `<button type="button" data-d="${k}">${l}</button>`).join('')}</div>
+    <div class="court"><div class="lines halves"><div id="A"></div><div id="B"></div></div><p class="odds" aria-live="polite"></p></div>
+    <div class="row between"><h2>Score</h2><div class="seg" role="group" aria-label="Format">${[21, 15].map((t) => `<button type="button" data-t="${t}">Sets de ${t}</button>`).join('')}</div></div>
+    <div class="sets">${[0, 1, 2].map((i) => `<div class="set"><span>${i + 1}${i ? 'e' : 'er'} set</span>${[0, 1].map((s) => `<input name="s${i}${s}" type="number" inputmode="numeric" min="0" max="30" aria-label="Set ${i + 1}, ${s ? 'camp de droite' : 'camp de gauche'}" value="${old?.sets[i]?.[s] ?? ''}" ${i < 2 ? 'required' : ''}>`).join('<span>-</span>')}</div>`).join('')}</div>
+    <p class="soft small">Laissez le 3e set vide si le match s’est fini en deux.</p>
+    <label>Date<input name="played_at" type="date" required max="${today()}" value="${old ? new Date(old.played_at).toISOString().slice(0, 10) : today()}"></label>
+    <p class="error" role="alert"></p><div class="row"><button class="primary">${old ? 'Enregistrer la correction' : 'Enregistrer le match'}</button>${old ? '<button type="button" id="del" class="danger">Supprimer le match</button>' : ''}</div></form>`;
+  const ids = (s) => [sel[s + 1], disc === 'S' ? null : sel[s + 2]].filter(Boolean);
+  const odds = () => {
+    const [a, b] = ['a', 'b'].map((s) => ids(s).map((i) => byId.get(i)[COL[disc]])), n = disc === 'S' ? 1 : 2;
+    if (a.length < n || b.length < n) { $('.odds').textContent = 'Choisissez les joueurs pour voir les chances de chacun.'; return; }
+    const p = winProbability(pairCote(a), pairCote(b));
+    $('.odds').textContent = `Gauche : ${Math.round(p * 100)} % de chances, victoire à +${winPoints(p)}. Droite : ${Math.round((1 - p) * 100)} %, victoire à +${winPoints(1 - p)}.`;
+  };
+  const draw = () => {
+    for (const s of ['a', 'b']) $('#' + s.toUpperCase()).innerHTML = pick(s + '1', disc === 'S' ? 'Joueur' : 'Joueur 1') + (disc === 'S' ? '' : pick(s + '2', 'Joueur 2'));
+    $$('[data-d]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.d === disc));
+    $$('[data-t]').forEach((b) => b.setAttribute('aria-pressed', Number(b.dataset.t) === target));
+    $$('.halves select').forEach((x) => x.addEventListener('change', () => { sel[x.name] = Number(x.value) || undefined; odds(); }));
+    odds();
+  };
+  $$('[data-d]').forEach((b) => b.addEventListener('click', () => { disc = b.dataset.d; draw(); }));
+  $$('[data-t]').forEach((b) => b.addEventListener('click', () => { target = Number(b.dataset.t); draw(); }));
+  draw();
+  onSubmit($('form', body), async (f) => {
+    const sets = [0, 1, 2].filter((i) => f[`s${i}0`] !== '' || f[`s${i}1`] !== '').map((i) => [0, 1].map((s) => (f[`s${i}${s}`] === '' ? null : Number(f[`s${i}${s}`]))));
+    await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me.id, disc, target, a: ids('a'), b: ids('b'), sets, played_at: f.played_at });
+    toast(old ? 'Match corrigé.' : 'Match enregistré.');
+    location.hash = `#/club/${c.id}/matchs`;
+  });
+  onClick('#del', async () => { if (!confirm('Supprimer ce match ? C’est définitif.')) return; await api('DELETE', `/clubs/${c.id}/matches/${old.id}`); location.hash = `#/club/${c.id}/matchs`; });
+}
+
+/** Lit une liste collée ou un CSV : avec en-têtes reconnus, sinon Nom ; Sexe ; Simple ; Double ; Mixte ; Licence. */
+function parseList(text) {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+  if (!lines.length) return [];
+  const sep = ['\t', ';', ','].find((s) => lines[0].includes(s)) || ';';
+  const rows = lines.map((l) => l.split(sep).map((x) => x.trim().replace(/^"|"$/g, '')));
+  const norm = (h) => h.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const find = (re) => rows[0].findIndex((h) => re.test(norm(h)));
+  let col = { name: 0, first: -1, gender: 1, cote_s: 2, cote_d: 3, cote_m: 4, licence: 5 };
+  if (find(/^nom/) >= 0) {
+    col = { name: find(/^nom/), first: find(/^prenom/), gender: find(/^(sexe|genre)/), cote_s: find(/simple/), cote_d: find(/double(?!.*mixte)/), cote_m: find(/mixte/), licence: find(/licence/) };
+    rows.shift();
+  }
+  return rows.map((r) => {
+    const get = (k) => (col[k] >= 0 ? r[col[k]] || '' : ''), g = norm(get('gender'))[0];
+    return { name: [get('first'), get('name')].filter(Boolean).join(' '), gender: g === 'f' ? 'F' : g === 'h' || g === 'm' ? 'H' : '', cote_s: get('cote_s'), cote_d: get('cote_d'), cote_m: get('cote_m'), licence: get('licence') };
+  });
+}
+
+function settings({ c, body, reload }) {
+  const link = `${location.origin}/#/rejoindre/${c.code}`;
+  body.innerHTML = `<section class="card stack"><h2>Inviter les joueurs</h2><p>Partagez ce code ou le lien. Toute personne qui l’a peut voir le club et déclarer des matchs.</p><p class="code">${niceCode(c.code)}</p>
+      <div class="row"><button id="copy" class="primary">Copier le lien d’invitation</button>${c.admin ? '<button id="renew">Changer le code</button>' : ''}</div></section>
+    ${c.admin ? `<section class="card stack"><h2>Messages reçus</h2>${c.messages.length ? `<ul class="list">${c.messages.map((m) => `<li class="stack"><p><strong>${esc(m.name)}</strong> <span class="soft small">${esc(m.contact)}, ${fmtDate(m.created_at)}</span></p><p>${esc(m.body)}</p><div><button data-msg="${m.id}">Supprimer</button></div></li>`).join('')}</ul>` : '<p class="soft">Aucun message.</p>'}</section>
+    <form id="import" class="card stack"><h2>Importer la liste des joueurs</h2><p class="soft small">Un joueur par ligne : Nom ; Sexe (F ou H) ; Simple ; Double ; Mixte ; Licence (facultative). Un fichier CSV avec des en-têtes (Nom, Prénom, Sexe, Simple, Double, Mixte, Licence) fonctionne aussi. Un joueur déjà présent est mis à jour.</p>
+      <label>Fichier CSV<input type="file" id="file" accept=".csv,.txt,text/csv"></label><label>Ou liste collée<textarea name="text" rows="6" required placeholder="Camille Exemple ; F ; 1250 ; 1310 ; 1290"></textarea></label><p id="count" class="soft small" aria-live="polite"></p><p class="error" role="alert"></p><button>Importer</button></form>`
+    : `<details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form></details>`}
+    <div><button id="leave">Oublier ce club sur cet appareil</button></div>`;
+  onClick('#copy', async () => { try { await navigator.clipboard.writeText(link); toast('Lien copié.'); } catch { prompt('Copiez ce lien :', link); } });
+  onClick('#renew', async () => { if (!confirm('Changer le code ? Tous les joueurs devront entrer le nouveau.')) return; await api('POST', `/clubs/${c.id}/code`); toast('Nouveau code actif.'); await reload(); });
+  onClick('[data-msg]', async (b) => { if (!confirm('Supprimer ce message ?')) return; await api('DELETE', `/clubs/${c.id}/messages/${b.dataset.msg}`); await reload(); });
+  onClick('#leave', async () => { if (!confirm(c.admin ? 'Oublier ce club ? Il faudra votre mot de passe créateur pour revenir aux réglages.' : 'Oublier ce club ? Il faudra le code pour revenir.')) return; await api('POST', `/clubs/${c.id}/leave`); setMe(c.id, null); location.hash = '#/'; });
+  if ($('#admin')) onSubmit($('#admin'), async (f) => { await api('POST', `/clubs/${c.id}/admin`, f); await reload(); });
+  if ($('#import')) {
+    const area = $('#import textarea'), count = () => ($('#count').textContent = area.value.trim() ? `${plural(parseList(area.value).length, 'joueur')} dans la liste.` : '');
+    area.addEventListener('input', count);
+    $('#file').addEventListener('change', async (e) => {
+      const buf = await e.target.files[0]?.arrayBuffer(); if (!buf) return;
+      try { area.value = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { area.value = new TextDecoder('windows-1252').decode(buf); }
+      count();
+    });
+    onSubmit($('#import'), async () => { const r = await api('POST', `/clubs/${c.id}/import`, { players: parseList(area.value) }); toast(`${plural(r.added, 'ajout')}, ${r.updated} mis à jour.`); await reload(); });
+  }
+}
+
+// ---------- Navigation ----------
+async function route() {
+  const [page, id, tab, arg] = location.hash.replace(/^#\/?/, '').split('/');
+  $('#nav').innerHTML = '';
+  try {
+    if (page === 'club' && /^\d+$/.test(id)) await club(id, tab, arg);
+    else if (page === 'rejoindre') await joinLink(id);
+    else if (page === 'creer') create();
+    else await home();
+  } catch (e) { main.innerHTML = `<div class="card stack"><h1>Impossible d’afficher la page</h1><p>${esc(e.message)}</p><div><a class="btn" href="#/">Revenir à l’accueil</a></div></div>`; }
+}
+addEventListener('hashchange', async () => { await route(); scrollTo(0, 0); main.focus({ preventScroll: true }); });
+route();

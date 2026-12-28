@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../server.js';
+import * as r from '../scoring.js';
+
+test('probabilité et points', () => {
+  assert.equal(r.winProbability(1000, 1000), 0.5);
+  assert.ok(Math.abs(r.winProbability(1100, 1000) - 0.61) < 1e-9);
+  assert.equal(r.winPoints(0.5), 30);
+  assert.ok(r.winPoints(0.2) > r.winPoints(0.8));
+});
+
+test('scores de sets', () => {
+  for (const s of [[21, 19], [22, 20], [30, 29], [30, 28], [0, 21]]) assert.ok(r.validSet(s), s.join('-'));
+  for (const s of [[21, 20], [23, 20], [31, 29], [30, 27], [20, 18]]) assert.ok(!r.validSet(s), s.join('-'));
+  assert.ok(r.validSet([15, 13], 15) && r.validSet([21, 20], 15) && !r.validSet([15, 14], 15));
+  assert.equal(r.matchWinner([[21, 3], [10, 21], [21, 5]]), 'A');
+  assert.equal(r.matchWinner([[21, 3], [21, 5], [21, 5]]), null);
+  assert.equal(r.matchWinner([[21, 3], [3, 21]]), null);
+});
+
+test('3e match identique en 7 jours : points divisés par deux', () => {
+  const m = (id) => ({ id, disc: 'S', a: [1], b: [2], sets: [[21, 1], [21, 1]], winner: 'A', prob_a: 0.5, played_at: id * 1000 });
+  assert.deepEqual(r.scoreMatches([m(1), m(2), m(3)]).map((x) => x.ptsA), [30, 30, 15]);
+});
+
+test('parcours complet', async (t) => {
+  const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, name: 'BAD TEST', city: 'BREST', postcode: '29200' }) };
+  const { server } = createApp({ dbPath: ':memory:', clubsApi });
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => server.close());
+  const device = () => {
+    const jar = {};
+    return async (method, path, body) => {
+      const res = await fetch(`http://localhost:${server.address().port}/api${path}`, {
+        method, headers: { 'Content-Type': 'application/json', Cookie: Object.entries(jar).map((e) => e.join('=')).join('; ') }, body: body && JSON.stringify(body),
+      });
+      const c = res.headers.get('set-cookie')?.split(';')[0].split('=');
+      if (c) jar[c[0]] = c[1];
+      return { status: res.status, ...(await res.json()) };
+    };
+  };
+  const owner = device(), ana = device(), bob = device(), stranger = device();
+  const form = { siren: '123456789', player: 'Léa', gender: 'F', cote_s: 1000, password: 'motdepasse-test' };
+  const { id, player_id: lea } = await owner('POST', '/clubs', form);
+  assert.equal((await stranger('POST', '/clubs', form)).club_id, id, 'doublon signalé');
+  assert.equal((await stranger('GET', '/search?q=brest')).results[0].club_id, id);
+  assert.equal((await stranger('GET', `/clubs/${id}`)).players, undefined, 'noms cachés sans code');
+  assert.equal((await stranger('POST', `/clubs/${id}/players`, { name: 'X Y', gender: 'F' })).status, 401);
+
+  const { code } = await owner('GET', `/clubs/${id}`);
+  assert.equal((await ana('POST', '/join', { code: 'ZZZZZZZZ' })).status, 404);
+  assert.equal((await ana('POST', '/join', { code: code.slice(0, 4).toLowerCase() + '-' + code.slice(4) })).id, id);
+  await bob('POST', '/join', { code });
+  const anaId = (await ana('POST', `/clubs/${id}/players`, { name: 'Ana', gender: 'F', cote_s: 1400 })).id;
+  assert.equal((await ana('POST', `/clubs/${id}/import`, { players: [] })).status, 403);
+  assert.deepEqual((await owner('POST', `/clubs/${id}/import`, { players: [{ name: 'ana', gender: 'F', cote_s: 1500 }, { name: 'Max', gender: 'H' }] })), { status: 200, added: 1, updated: 1 });
+
+  const max = (await ana('GET', `/clubs/${id}`)).players;
+  assert.equal(max.find((p) => p.name === 'ana' || p.name === 'Ana').cote_d, 1500, 'cote vide : la plus basse connue');
+  assert.equal(max.find((p) => p.name === 'Max').cote_s, 400);
+
+  const match = { me: anaId, disc: 'S', a: [lea], b: [anaId], sets: [[21, 10], [21, 12]], played_at: new Date().toISOString().slice(0, 10) };
+  const { id: mid } = await ana('POST', `/clubs/${id}/matches`, match);
+  assert.equal((await bob('DELETE', `/clubs/${id}/matches/${mid}`)).status, 403, 'autre appareil');
+  let view = await bob('GET', `/clubs/${id}?period=season`);
+  assert.equal(view.matches[0].session, undefined, 'session jamais exposée');
+  assert.ok(view.players.find((p) => p.id === lea).badges.includes('geant'));
+  assert.ok(view.players.find((p) => p.id === lea).stats.points > 40);
+  assert.equal((await ana('PATCH', `/clubs/${id}/matches/${mid}`, { ...match, sets: [[10, 21], [12, 21]] })).status, 200);
+  assert.equal((await bob('GET', `/clubs/${id}`)).matches[0].winner, 'B');
+  assert.equal((await ana('POST', `/clubs/${id}/matches`, { ...match, disc: 'M', a: [lea, anaId], b: [anaId, lea] })).status, 400);
+
+  await stranger('POST', `/clubs/${id}/contact`, { name: 'Zoé', contact: 'zoe@example.org', message: 'Le code ?' });
+  assert.equal((await ana('GET', `/clubs/${id}`)).messages.length, 0);
+  assert.equal((await owner('GET', `/clubs/${id}`)).messages.length, 1);
+  assert.equal((await ana('POST', `/clubs/${id}/admin`, { password: 'faux' })).status, 401);
+
+  await owner('POST', `/clubs/${id}/code`);
+  assert.equal((await ana('GET', `/clubs/${id}`)).member, false, 'ancien accès coupé');
+  assert.equal((await owner('GET', `/clubs/${id}`)).admin, true);
+  assert.equal((await owner('DELETE', `/clubs/${id}/matches/${mid}`)).status, 200);
+});
