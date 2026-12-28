@@ -103,6 +103,14 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const unhit = (key) => hits.set(key, recent(key).slice(0, -1));
   const limit = (key, max) => { if (recent(key).length >= max) fail(429, 'Trop de tentatives. Réessayez dans 15 minutes.'); };
 
+  async function needPassword(club, body, ip) {
+    const key = `admin:${club.id}:${ip}`, total = `admin:${club.id}`;
+    limit(key, 10); limit(total, 100);
+    hit(key); hit(total);
+    if (!(await checkPassword(String(body.password || '').slice(0, 200), club.admin_pass))) fail(401, 'Mot de passe incorrect.');
+    unhit(key); unhit(total);
+  }
+
   // Un cookie par club : un appareil peut suivre plusieurs clubs.
   async function openSession(clubId, admin, res) {
     const token = randomBytes(32).toString('hex');
@@ -215,12 +223,20 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     }],
 
     ['POST', /^\/api\/clubs\/(\d+)\/admin$/, null, async ({ params, body, res, ip }) => {
-      const club = await getClub(params[0]), key = `admin:${club.id}:${ip}`, total = `admin:${club.id}`;
-      limit(key, 10); limit(total, 100);
-      hit(key); hit(total);
-      if (!(await checkPassword(String(body.password || '').slice(0, 200), club.admin_pass))) fail(401, 'Mot de passe incorrect.');
-      unhit(key); unhit(total);
+      const club = await getClub(params[0]);
+      await needPassword(club, body, ip);
       await openSession(club.id, true, res);
+      return {};
+    }],
+
+    ['DELETE', /^\/api\/clubs\/(\d+)$/, 'admin', async ({ params, body, res, ip }) => {
+      const club = await getClub(params[0]);
+      await needPassword(club, body, ip); // un appareil oublié en accès créateur ne suffit pas
+      await batch([
+        ...['matches', 'messages', 'sessions', 'players'].map((t) => [`DELETE FROM ${t} WHERE club_id=?`, club.id]),
+        ['DELETE FROM clubs WHERE id=?', club.id],
+      ]);
+      setCookie(res, club.id, '', 0);
       return {};
     }],
 

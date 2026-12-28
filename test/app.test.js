@@ -26,7 +26,7 @@ test('3e match identique en 7 jours : points divisés par deux', () => {
 
 test('parcours complet', async (t) => {
   const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, name: 'BAD TEST', city: 'BREST', postcode: '29200' }) };
-  const { server } = await createApp({ url: ':memory:', clubsApi });
+  const { server, db } = await createApp({ url: ':memory:', clubsApi });
   await new Promise((ok) => server.listen(0, ok));
   t.after(() => server.close());
   const device = () => {
@@ -85,4 +85,16 @@ test('parcours complet', async (t) => {
   assert.equal((await ana('GET', `/clubs/${id}`)).member, false, 'ancien accès coupé');
   assert.equal((await owner('GET', `/clubs/${id}`)).admin, true);
   assert.equal((await owner('DELETE', `/clubs/${id}/matches/${mid}`)).status, 200);
+
+  const other = race.find((r) => r.id).id;
+  const { code: fresh } = await owner('GET', `/clubs/${id}`);
+  await ana('POST', '/join', { code: fresh });
+  await ana('POST', `/clubs/${id}/matches`, match);
+  assert.equal((await ana('DELETE', `/clubs/${id}`, { password: 'motdepasse-test' })).status, 403, 'membre');
+  assert.equal((await owner('DELETE', `/clubs/${id}`, { password: 'faux' })).status, 401);
+  assert.equal((await owner('GET', `/clubs/${id}`)).count, 3, 'rien effacé');
+  assert.equal((await owner('DELETE', `/clubs/${id}`, { password: 'motdepasse-test' })).status, 200);
+  for (const t of ['matches', 'messages', 'sessions', 'players']) assert.equal((await db.execute(`SELECT * FROM ${t} WHERE club_id=${id}`)).rows.length, 0, t);
+  assert.equal((await ana('GET', `/clubs/${id}`)).status, 404);
+  assert.equal((await stranger('GET', `/clubs/${other}`)).count, 1, 'autre club intact');
 });

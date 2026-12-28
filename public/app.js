@@ -252,7 +252,13 @@ function settings({ c, body, reload }) {
     <form id="import" class="card stack"><h2>Importer la liste des joueurs</h2><p class="soft small">Un joueur par ligne : Nom ; Sexe (F ou H) ; Simple ; Double ; Mixte ; Licence (facultative). Un fichier CSV avec des en-têtes (Nom, Prénom, Sexe, Simple, Double, Mixte, Licence) fonctionne aussi. Un joueur déjà présent est mis à jour.</p>
       <label>Fichier CSV<input type="file" id="file" accept=".csv,.txt,text/csv"></label><label>Ou liste collée<textarea name="text" rows="6" required placeholder="Camille Exemple ; F ; 1250 ; 1310 ; 1290"></textarea></label><p id="count" class="soft small" aria-live="polite"></p><p class="error" role="alert"></p><button>Importer</button></form>`
     : `<details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form></details>`}
-    <div><button id="leave">Oublier ce club sur cet appareil</button></div>`;
+    <div><button id="leave">Oublier ce club sur cet appareil</button></div>
+    ${c.admin ? `<details class="card"><summary>Supprimer le club</summary><form id="wipe" class="stack"><p>Efface définitivement le club, tous ses joueurs, les matchs et les messages, pour tout le monde.</p><label>Mot de passe créateur<input name="password" type="password" required autocomplete="current-password"></label><p class="error" role="alert"></p><button class="danger">Supprimer définitivement le club</button></form></details>` : ''}`;
+  if ($('#wipe')) onSubmit($('#wipe'), async (f) => {
+    if (!confirm(`Supprimer ${c.name} et toutes ses données ? C’est irréversible.`)) return;
+    await api('DELETE', `/clubs/${c.id}`, f);
+    setMe(c.id, null); location.hash = '#/'; toast('Le club et ses données sont supprimés.');
+  });
   onClick('#copy', async () => { try { await navigator.clipboard.writeText(link); toast('Lien copié.'); } catch { prompt('Copiez ce lien :', link); } });
   onClick('#renew', async () => { if (!confirm('Changer le code ? Tous les joueurs devront entrer le nouveau.')) return; await api('POST', `/clubs/${c.id}/code`); toast('Nouveau code actif.'); await reload(); });
   onClick('[data-msg]', async (b) => { if (!confirm('Supprimer ce message ?')) return; await api('DELETE', `/clubs/${c.id}/messages/${b.dataset.msg}`); await reload(); });
@@ -270,6 +276,24 @@ function settings({ c, body, reload }) {
   }
 }
 
+function infos() {
+  main.innerHTML = `<h1>Informations légales et données personnelles</h1>
+    <section class="card stack"><h2>Éditeur</h2><p>Smashboard est édité à titre non professionnel par un particulier. Le site n’est pas officiel et n’a aucun lien avec la FFBaD.</p>
+      <p>Pour une question sur le site : <a href="https://github.com/gregoiresage/smashboard/issues" target="_blank" rel="noopener">page du projet sur GitHub</a>. Cette page est publique : n’y écrivez aucune information personnelle.</p></section>
+    <section class="card stack"><h2>Hébergement</h2><p>Site : Render Services, Inc., 525 Brannan Street, Suite 300, San Francisco, CA 94107, États-Unis. Téléphone : +1 415-319-8186.</p><p>Base de données : <a href="https://turso.tech" target="_blank" rel="noopener">Turso</a>, qui fait partie de Supabase.</p></section>
+    <section class="card stack"><h2>Données enregistrées</h2><ul>
+      <li>Joueurs : nom, tableau (femme ou homme), cotes et, si le créateur l’a importé, numéro de licence.</li>
+      <li>Matchs : joueurs, score, date et nom de la personne qui a déclaré le match.</li>
+      <li>Messages au créateur : nom, e-mail ou téléphone, et texte.</li></ul>
+      <p>Elles servent uniquement à faire fonctionner le leaderboard du club. Le site ne contient ni publicité ni mesure d’audience.</p></section>
+    <section class="card stack"><h2>Qui les voit</h2><p>Les noms, cotes et résultats sont visibles par toute personne qui a le code du club. Les messages ne sont affichés qu’au créateur. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site a un accès technique à la base.</p>
+      <p>Render et Turso traitent ces données pour héberger le site. Ce sont des sociétés étrangères : des données peuvent être traitées hors de l’Union européenne.</p></section>
+    <section class="card stack"><h2>Durée et suppression</h2><p>Les données restent jusqu’à leur suppression. Un joueur, ou ses parents s’il est mineur, peut demander au créateur du club de le consulter, le corriger ou le retirer : son nom et sa licence sont alors effacés, et ses matchs restent sous « Ancien joueur ».</p>
+      <p>Pour écrire au créateur sans avoir le code, ouvrez la page du club depuis la recherche. Le créateur peut aussi supprimer le club et toutes ses données dans les réglages. Une sauvegarde technique peut subsister environ un jour.</p>
+      <p>En cas de désaccord, vous pouvez vous adresser à la <a href="https://www.cnil.fr/fr/plaintes" target="_blank" rel="noopener">CNIL</a>.</p></section>
+    <section class="card stack"><h2>Cookies</h2><p>Un cookie par club garde votre accès pendant un an au plus, et votre appareil retient le joueur choisi. Ils sont nécessaires au fonctionnement du site. « Oublier ce club sur cet appareil », dans les réglages, les efface.</p></section>`;
+}
+
 // ---------- Navigation ----------
 async function route() {
   const [page, id, tab, arg] = location.hash.replace(/^#\/?/, '').split('/');
@@ -278,6 +302,7 @@ async function route() {
     if (page === 'club' && /^\d+$/.test(id)) await club(id, tab, arg);
     else if (page === 'rejoindre') await joinLink(id);
     else if (page === 'creer') create();
+    else if (page === 'infos') infos();
     else await home();
   } catch (e) { main.innerHTML = `<div class="card stack"><h1>Impossible d’afficher la page</h1><p>${esc(e.message)}</p><div><a class="btn" href="#/">Revenir à l’accueil</a></div></div>`; }
 }
