@@ -91,12 +91,29 @@ function snapshot(A, B, disc, before) {
 }
 
 /** Début d'une période, à l'heure de Paris. Un match est daté à minuit UTC de son jour : on compare des jours, pas des heures. */
+const parisDay = (now) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 export function periodStart(period, now = Date.now()) {
-  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now).split('-').map(Number);
+  const [y, m, d] = parisDay(now).split('-').map(Number);
   if (period === 'all') return 0;
   if (period === 'week') return Date.UTC(y, m - 1, d - (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7); // lundi
-  if (period === 'month') return Date.UTC(y, m - 1, 1);
-  return Date.UTC(y - (m < 9 ? 1 : 0), 8, 1); // saison : 1er septembre
+  return Date.UTC(y, m - 1, 1); // mois
+}
+
+export const SEASON = ['09-01', '06-30']; // premier et dernier jour, réglables par club (MM-JJ)
+/**
+ * Dernière saison commencée à la date `now` : { from, last, over }, `last` étant son dernier jour, compris.
+ * Entre deux saisons (l'été), c'est celle qui vient de finir : les matchs joués après `last` sont hors saison.
+ */
+export function seasonAt([start, end] = SEASON, now = Date.now()) {
+  const today = parisDay(now), year = Number(today.slice(0, 4)) - (today.slice(5) < start ? 1 : 0);
+  const from = Date.parse(`${year}-${start}`), last = Date.parse(`${year + (end < start ? 1 : 0)}-${end}`);
+  return { from, last, over: Date.parse(today) > last };
+}
+/** Règle qui dit si un match est dans la période demandée. */
+function inPeriod(period, dates) {
+  if (period === 'season' || !['week', 'month', 'all'].includes(period)) { const { from, last } = seasonAt(dates); return (m) => m.played_at >= from && m.played_at < last + DAY; }
+  const from = periodStart(period);
+  return (m) => m.played_at >= from;
 }
 
 export async function createApp({ url = 'file:data/smashboard.db', authToken, client, clubsApi = publicClubs, ffbad = myffbad, production = false, superPassword = '' } = {}) {
@@ -104,7 +121,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const db = client || createClient({ url, authToken });
   await db.executeMultiple(SCHEMA);
   // Bases plus anciennes : on ajoute les colonnes manquantes, sans toucher aux données.
-  for (const [table, col, type] of [['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['players', 'ffbad_id', 'TEXT'], ['clubs', 'ffbad_code', 'TEXT'], ['clubs', 'ffbad_num', 'TEXT'], ['clubs', 'roster_at', 'INTEGER'], ['roster', 'category', 'TEXT'], ['matches', 'cotes', 'TEXT']]) {
+  for (const [table, col, type] of [['clubs', 'season_start', 'TEXT'], ['clubs', 'season_end', 'TEXT'], ['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['players', 'ffbad_id', 'TEXT'], ['clubs', 'ffbad_code', 'TEXT'], ['clubs', 'ffbad_num', 'TEXT'], ['clubs', 'roster_at', 'INTEGER'], ['roster', 'category', 'TEXT'], ['matches', 'cotes', 'TEXT']]) {
     const have = (await db.execute(`PRAGMA table_info(${table})`)).rows.map((r) => r.name);
     if (!have.includes(col)) await db.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
   }
@@ -223,6 +240,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     unhit(key); unhit(total);
   }
 
+  const seasonOf = (club) => [club.season_start || SEASON[0], club.season_end || SEASON[1]];
   const newPassword = (v) => {
     const pw = String(v || '');
     if (pw.length < 10 || pw.length > 200) fail(400, 'Le mot de passe doit faire au moins 10 caractères.');
@@ -411,6 +429,19 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       return {};
     }],
 
+    // Dates de la saison (MM-JJ). Rien n'est recopié dans les matchs : le changement vaut aussi pour les saisons passées.
+    ['POST', /^\/api\/clubs\/(\d+)\/season$/, 'admin', async ({ params, body }) => {
+      const [start, end] = [body.start, body.end].map((v) => {
+        const s = String(v || ''), d = new Date(`2025-${s}T00:00:00Z`); // année sans 29 février
+        if (!/^\d\d-\d\d$/.test(s) || Number.isNaN(+d) || d.toISOString().slice(5, 10) !== s) fail(400, 'Cette date n’existe pas tous les ans. Vérifiez le jour et le mois.');
+        return s;
+      });
+      const days = (Date.parse(`${end < start ? 2026 : 2025}-${end}`) - Date.parse(`2025-${start}`)) / DAY + 1;
+      if (days < 28) fail(400, 'La saison doit durer au moins 4 semaines.');
+      await run('UPDATE clubs SET season_start=?,season_end=? WHERE id=?', start, end, params[0]);
+      return {};
+    }],
+
     ['POST', /^\/api\/clubs\/(\d+)\/password$/, 'admin', async ({ params, body, session, ip }) => {
       const club = await getClub(params[0]);
       await needPassword(club, { password: body.current }, ip);
@@ -541,11 +572,11 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       ]);
       const age = new Map(ages.map((r) => [r.licence, minorOf(r.category)]));
       const scored = rules.scoreMatches(matches.map(shapeMatch));
-      const disc = query.get('disc'), from = periodStart(query.get('period'));
-      const shown = scored.filter((m) => m.played_at >= from && (!disc || m.disc === disc));
-      const season = scored.filter((m) => m.played_at >= periodStart('season')); // les titres ne dépendent pas des filtres
+      const disc = query.get('disc'), dates = seasonOf(club), wanted = inPeriod(query.get('period'), dates);
+      const shown = scored.filter((m) => wanted(m) && (!disc || m.disc === disc));
+      const season = scored.filter(inPeriod('season', dates)); // les titres ne dépendent pas des filtres
       return {
-        ...base, code: club.code, ffbad_code: club.ffbad_code, ffbad_num: club.ffbad_num,
+        ...base, season: { start: dates[0], end: dates[1], ...seasonAt(dates) }, code: club.code, ffbad_code: club.ffbad_code, ffbad_num: club.ffbad_num,
         players: players.map((p) => ({
           id: p.id, name: p.name, gender: p.gender, cote_s: p.cote_s, cote_d: p.cote_d, cote_m: p.cote_m,
           verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, licence: p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
@@ -642,8 +673,8 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     // Matchs du plus récent au plus ancien, PAGE à la fois. `after` (date.id du dernier reçu) donne la suite ; `id` un seul match.
     ['GET', /^\/api\/clubs\/(\d+)\/matches$/, 'member', async ({ params, query, session }) => {
       const scored = rules.scoreMatches((await all('SELECT * FROM matches WHERE club_id=?', params[0])).map(shapeMatch)).reverse();
-      const from = periodStart(query.get('period')), player = Number(query.get('player')), disc = query.get('disc'), only = Number(query.get('id'));
-      const inScope = only ? scored.filter((m) => m.id === only) : scored.filter((m) => m.played_at >= from && (!player || m.a.includes(player) || m.b.includes(player)));
+      const dates = seasonOf(await getClub(params[0])), wanted = inPeriod(query.get('period'), dates), player = Number(query.get('player')), disc = query.get('disc'), only = Number(query.get('id'));
+      const inScope = only ? scored.filter((m) => m.id === only) : scored.filter((m) => wanted(m) && (!player || m.a.includes(player) || m.b.includes(player)));
       const counts = { S: 0, D: 0, M: 0 };
       for (const m of inScope) counts[m.disc]++;
       const list = disc ? inScope.filter((m) => m.disc === disc) : inScope;
@@ -653,7 +684,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const reacted = Map.groupBy(ids.length ? await all(`SELECT match_id,player_id,kind FROM reactions WHERE match_id IN (${ids.map(() => '?')}) ORDER BY rowid`, ...ids) : [], (r) => r.match_id);
       return {
         total: list.length, counts, more: rest.length > page.length,
-        matches: page.map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token, reactions: (reacted.get(m.id) || []).map((r) => [r.player_id, r.kind]) })),
+        matches: page.map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token, off: seasonAt(dates, m.played_at).over, reactions: (reacted.get(m.id) || []).map((r) => [r.player_id, r.kind]) })),
       };
     }],
 

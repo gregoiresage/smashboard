@@ -17,7 +17,7 @@ const niceCode = (c) => c.slice(0, 4) + '-' + c.slice(4);
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
 $('#brand').insertAdjacentHTML('afterbegin', mascot(1));
-// Repère : 2 séances par semaine et 2 ou 3 matchs par séance, une victoire sur deux, font environ 4 800 points par saison.
+// Repère : 2 séances par semaine et 2 ou 3 matchs par séance, une victoire sur deux, font environ 4 800 points en 52 semaines, 4 000 de septembre à juin.
 const LEVELS = [[5000, 'Légende du gymnase'], [2500, 'Canon à smashs'], [1000, 'Machine à lobs'], [250, 'Terreur du filet'], [0, 'Volant tout neuf']];
 const level = (points) => LEVELS.find(([min]) => points >= min)[1];
 const howOf = (b, n) => b.how.replace('#', n).replace(/\b1 fois /, 'une fois ');
@@ -210,14 +210,17 @@ function whoAmI(c) {
 
 /** Choix de la période et de la discipline, communs au classement et aux matchs. */
 const seg = (key, opts) => `<div class="seg ${key === 'disc' ? 'discs' : ''}" role="group">${opts.map(([v, l, short]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${view[key] === v}">${key === 'disc' ? `${discIcon(v)}<span>${l}</span>` : short ? `<span class="wide">${l}</span><span class="tight">${short}</span>` : l}</button>`).join('')}</div>`;
-const filters = () => `<div class="row between">${seg('period', [['week', 'Cette semaine', 'Semaine'], ['month', 'Ce mois', 'Mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>`;
+/** « Saison du 1er septembre 2026 au 30 juin 2027 », sous les boutons, quand ce filtre est choisi. */
+const seasonDay = (t, year = 'numeric') => new Date(t).toLocaleDateString('fr-FR', { timeZone: 'UTC', day: 'numeric', month: 'long', year }).replace(/^1 /, '1er ');
+const seasonNote = ({ season: s }) => (view.period !== 'season' ? '' : `<p class="small soft">${s.over ? `Saison terminée le ${seasonDay(s.last)}. Les matchs joués depuis sont hors saison : ils apparaissent avec les autres périodes.` : `Saison du ${seasonDay(s.from)} au ${seasonDay(s.last)}.`}</p>`);
+const filters = (c) => `<div class="row between">${seg('period', [['week', 'Cette semaine', 'Semaine'], ['month', 'Ce mois', 'Mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>${seasonNote(c)}`;
 
 function board({ c, me, body, reload }) {
   const ranked = c.players.filter((p) => p.active && p.stats.played).sort((a, b) => b.stats.points - a.stats.points || b.stats.won / b.stats.played - a.stats.won / a.stats.played);
   ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
   const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
-  body.innerHTML = `${filters()}
+  body.innerHTML = `${filters(c)}
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}</div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong> ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}
@@ -247,7 +250,7 @@ function bindReactions({ c, me, byId, body, matches }) {
 const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
 function matchList(ms, c, byId, me) {
   const line = (m, side) => { const win = m.winner === side, ids = side === 'A' ? m.a : m.b, k = side === 'A' ? 0 : 1; return `<span class="faces">${ids.map((i) => mascot(i)).join('')}</span><span class="${win ? 'win' : 'lost'}">${names(ids, byId)}</span><span class="score ${win ? 'win' : 'lost'}">${m.sets.map((s) => String(s[k]).padStart(2, '\u2007')).join('  ')}  +${m['pts' + side]}</span>`; };
-  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${DISC[m.disc]}, déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
+  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${DISC[m.disc]}, déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}${m.off ? ', <strong>hors saison</strong>' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
 }
 /**
  * Liste de matchs par jour, avec « Voir plus ». Remplit `box` et renvoie la première réponse du serveur.
@@ -278,8 +281,8 @@ async function matchFeed(ctx, box, query) {
 
 let onlyMine = false;
 async function matches(ctx) {
-  const { me, body } = ctx, when = { week: 'cette semaine', month: 'ce mois-ci', season: 'cette saison', all: 'depuis le début' }[view.period];
-  body.innerHTML = `${filters()}<div class="row between"><p id="total" aria-live="polite">Chargement des matchs…</p>${me ? `<button id="mine" aria-pressed="${onlyMine}">Mes matchs</button>` : ''}</div><div id="feed" class="stack"></div>`;
+  const { me, body } = ctx, when = { week: 'cette semaine', month: 'ce mois-ci', season: ctx.c.season.over ? 'sur la dernière saison' : 'cette saison', all: 'depuis le début' }[view.period];
+  body.innerHTML = `${filters(ctx.c)}<div class="row between"><p id="total" aria-live="polite">Chargement des matchs…</p>${me ? `<button id="mine" aria-pressed="${onlyMine}">Mes matchs</button>` : ''}</div><div id="feed" class="stack"></div>`;
   const total = $('#total', body), box = $('#feed', body);
   const again = async (sel) => { await matches(ctx); $(sel, body)?.focus({ preventScroll: true }); };
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await again(`[data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`); });
@@ -422,6 +425,7 @@ async function celebrate(before, matchId, meId) {
   d.showModal();
 }
 
+const two = (n) => String(n).padStart(2, '0');
 function settings({ c, body, reload }) {
   const link = `${location.origin}/#/rejoindre/${c.code}`;
   body.innerHTML = `<section class="card stack"><h2>Inviter les joueurs</h2><p>Partagez ce code ou le lien. Toute personne qui l’a peut voir le club et déclarer des matchs.</p><p class="code">${niceCode(c.code)}</p>
@@ -432,6 +436,9 @@ function settings({ c, body, reload }) {
       <div><button>Enregistrer le code</button></div></form>`}
     ${c.ffbad_code ? `<section class="card stack"><h2>Joueurs du club sur MyFFBaD</h2><p>Code FFBaD : <strong>${esc(c.ffbad_code)}</strong>. <a id="ffbadClub" href="${esc(clubLink(c.ffbad_num, c.ffbad_code))}" target="_blank" rel="noopener noreferrer">Voir le club sur MyFFBaD</a></p><p id="rosterInfo" aria-live="polite">Chargement de la liste du club…</p><div><button id="sync">Resynchroniser la liste</button></div><p class="soft small">Resynchronisez après une nouvelle licence ou un départ. Les joueurs déjà ajoutés et leurs matchs ne changent pas.</p><div id="rosterList"></div></section>` : ''}`
     : `<details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form>${lostForm}</details>`}
+    ${c.admin ? `<form id="season" class="card stack"><h2>Dates de la saison</h2><p class="soft small">Les matchs joués en dehors, l’été par exemple, restent enregistrés et comptent pour les badges et les autres périodes, mais pas pour le classement de la saison ni pour les titres. Un changement recalcule aussi les saisons passées.</p>
+      <div class="grid2">${[['start', 'Premier jour'], ['end', 'Dernier jour']].map(([k, l]) => `<fieldset><legend>${l}</legend><div class="row"><select name="${k}_d" aria-label="${l} : jour">${Array.from({ length: 31 }, (_, i) => `<option value="${two(i + 1)}" ${c.season[k].slice(3) === two(i + 1) ? 'selected' : ''}>${i ? i + 1 : '1er'}</option>`).join('')}</select><select name="${k}_m" aria-label="${l} : mois">${Array.from({ length: 12 }, (_, i) => `<option value="${two(i + 1)}" ${c.season[k].slice(0, 2) === two(i + 1) ? 'selected' : ''}>${new Date(Date.UTC(2025, i, 1)).toLocaleDateString('fr-FR', { timeZone: 'UTC', month: 'long' })}</option>`).join('')}</select></div></fieldset>`).join('')}</div>
+      <p class="error" role="alert"></p><div><button>Enregistrer les dates</button></div></form>` : ''}
     ${c.admin ? `<details class="card"><summary>Changer le mot de passe créateur</summary><form id="newpass" class="stack"><label>Mot de passe actuel<input name="current" type="password" required autocomplete="current-password"></label>${newPassField}<p class="soft small">Les autres appareils en accès créateur seront déconnectés.</p><p class="error" role="alert"></p><button>Changer le mot de passe</button></form></details>` : ''}
     <div><button id="leave">Oublier ce club sur cet appareil</button></div>
     ${c.admin ? `<details class="card"><summary>Supprimer le club</summary><form id="wipe" class="stack"><p>Efface définitivement le club, tous ses joueurs, les matchs et les messages, pour tout le monde.</p><label>Mot de passe créateur<input name="password" type="password" required autocomplete="current-password"></label><p class="error" role="alert"></p><button class="danger">Supprimer définitivement le club</button></form></details>` : ''}`;
@@ -446,6 +453,7 @@ function settings({ c, body, reload }) {
   onClick('#leave', async () => { if (!confirm(c.admin ? 'Oublier ce club ? Il faudra votre mot de passe créateur pour revenir aux réglages.' : 'Oublier ce club ? Il faudra le code pour revenir.')) return; await api('POST', `/clubs/${c.id}/leave`); setMe(c.id, null); location.hash = '#/'; });
   if ($('#admin')) onSubmit($('#admin'), async (f) => { await api('POST', `/clubs/${c.id}/admin`, f); await reload(); });
   bindLost(c);
+  if ($('#season')) onSubmit($('#season'), async (f) => { await api('POST', `/clubs/${c.id}/season`, { start: `${f.start_m}-${f.start_d}`, end: `${f.end_m}-${f.end_d}` }); toast('Dates enregistrées, classement recalculé.'); await reload(); });
   if ($('#newpass')) onSubmit($('#newpass'), async (f) => { await api('POST', `/clubs/${c.id}/password`, f); $('#newpass').reset(); toast('Mot de passe changé.'); });
   const drawRoster = async () => {
     const { at, num, players: list } = await api('GET', `/clubs/${c.id}/ffbad/roster`), left = list.filter((p) => !p.known);
@@ -505,7 +513,7 @@ function points() {
       <div class="court"><p class="odds" aria-live="polite"></p></div></form>
     <section class="card stack"><h2>En double et en mixte</h2><p>La cote d’une paire est la moyenne des deux joueurs, dans la discipline jouée. Chaque joueur de la paire reçoit tous les points, ils ne sont pas partagés.</p></section>
     <section class="card stack"><h2>Toujours les mêmes ?</h2><p>À partir du 3e match entre les mêmes joueurs, dans la même discipline et en moins de 7 jours, les points sont divisés par deux, pour les gagnants comme pour les perdants. Variez les adversaires !</p></section>
-    <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. La saison commence le 1er septembre. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même. </p><p>Votre titre, lui, suit tous vos points de la saison, simple, double et mixte réunis. Il repart de zéro le 1er septembre. Pour devenir une légende, comptez une saison entière à deux séances par semaine et 2 ou 3 matchs par séance, ou de sacrés exploits.</p>
+    <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même.</p><p>La saison va du 1er septembre au 30 juin, sauf si le créateur du club a choisi d’autres dates. Les matchs joués entre deux saisons rapportent aussi des points et des badges, mais ils ne comptent ni dans le classement « Saison » ni pour les titres.</p><p>Votre titre, lui, suit tous vos points de la saison, simple, double et mixte réunis. Il repart de zéro à chaque nouvelle saison. Pour devenir une légende, il faut jouer souvent toute la saison, et réussir quelques exploits.</p>
       <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min.toLocaleString('fr-FR')} points</td></tr>`).join('')}</tbody></table></section>
     <section class="stack"><h2>Les badges à décrocher</h2><p>Ils ne donnent pas de points, juste la gloire. Tous vos matchs comptent, d’une saison à l’autre.</p><p>Quand une règle donne quatre nombres, le badge a quatre paliers : bronze, argent, or et diamant. Pour les semaines de suite, une semaine où personne du club ne joue ne casse pas votre série.</p>${badgeRules()}</section>
     <section class="card stack"><h2>D’où viennent les chances ?</h2><p>La FFBaD indique qu’un écart de 100 points de cote donne 61 % de chances de gagner au mieux classé. Smashboard en déduit une courbe pour les autres écarts : c’est une estimation, pas la formule officielle. Les cotes utilisées sont celles du jour où le match est déclaré. Les points Smashboard ne changent rien à votre vrai classement.</p></section>`;

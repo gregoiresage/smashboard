@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@libsql/client';
-import { createApp, periodStart } from '../server.js';
+import { createApp, periodStart, seasonAt } from '../server.js';
 import { minorOf, readArray, toRanking } from '../ffbad.js';
 import * as r from '../scoring.js';
 
@@ -20,8 +20,18 @@ test('périodes à l’heure de Paris', () => {
   assert.equal(start('week', '2027-01-03T23:30Z'), '2027-01-04T00:00', 'lundi 0 h 30 à Paris');
   assert.equal(start('week', '2026-07-05T22:30Z'), '2026-07-06T00:00', 'heure d’été');
   assert.equal(start('month', '2026-08-31T22:30Z'), '2026-09-01T00:00');
-  assert.deepEqual([start('season', '2026-08-31T21:30Z'), start('season', '2026-08-31T22:30Z')], ['2025-09-01T00:00', '2026-09-01T00:00']);
   assert.equal(periodStart('all'), 0);
+});
+
+test('saison réglable, été hors saison', () => {
+  const at = (now, dates) => { const { from, last, over } = seasonAt(dates, Date.parse(now)); return [...[from, last].map((t) => new Date(t).toISOString().slice(0, 10)), over]; };
+  assert.deepEqual(at('2026-12-29T10:00Z'), ['2026-09-01', '2027-06-30', false]);
+  assert.deepEqual(at('2027-06-30T21:30Z'), ['2026-09-01', '2027-06-30', false], 'dernier soir');
+  assert.deepEqual(at('2027-06-30T22:30Z'), ['2026-09-01', '2027-06-30', true], '1er juillet à Paris');
+  assert.deepEqual(at('2027-08-31T21:30Z'), ['2026-09-01', '2027-06-30', true]);
+  assert.deepEqual(at('2027-08-31T22:30Z'), ['2027-09-01', '2028-06-30', false]);
+  assert.deepEqual(at('2027-08-15T10:00Z', ['09-01', '08-31']), ['2026-09-01', '2027-08-31', false], 'toute l’année');
+  assert.deepEqual(at('2026-12-29T10:00Z', ['01-15', '11-30']), ['2026-01-15', '2026-11-30', true], 'dans la même année');
 });
 
 test('scores de sets', () => {
@@ -158,6 +168,11 @@ test('parcours complet', async (t) => {
   const match = { me: anaId, disc: 'S', a: [lea], b: [anaId], sets: [[15, 10], [15, 12]], played_at: new Date().toISOString().slice(0, 10) };
   const { id: mid } = await ana('POST', `/clubs/${id}/matches`, match);
   assert.equal((await bob('DELETE', `/clubs/${id}/matches/${mid}`)).status, 403, 'autre appareil');
+  // saison sur toute l'année : le test donne le même résultat en été
+  assert.equal((await ana('POST', `/clubs/${id}/season`, { start: '01-01', end: '12-31' })).status, 403);
+  for (const [start, end] of [['02-29', '06-30'], ['09-31', '06-30'], ['9-1', '06-30'], ['09-01', '09-10'], ['09-01', '']]) assert.equal((await owner('POST', `/clubs/${id}/season`, { start, end })).status, 400, start + ' ' + end);
+  assert.deepEqual((({ start, end }) => [start, end])((await owner('GET', `/clubs/${id}`)).season), ['09-01', '06-30'], 'par défaut');
+  assert.equal((await owner('POST', `/clubs/${id}/season`, { start: '01-01', end: '12-31' })).status, 200);
   const feed = (who, q = 'period=all') => who('GET', `/clubs/${id}/matches?${q}`);
   let view = await bob('GET', `/clubs/${id}?period=season`);
   assert.equal((await feed(bob)).matches[0].session, undefined, 'session jamais exposée');
@@ -258,6 +273,16 @@ test('parcours complet', async (t) => {
   assert.equal((await feed(owner, `period=all&player=${maxId}`)).total, 0, 'matchs d’un joueur');
   const oldest = seen.at(-1).id;
   assert.deepEqual((await feed(owner, `id=${oldest}`)).matches.map((m) => [m.id, m.canEdit]), [[oldest, true]], 'un ancien match reste accessible');
+  await db.execute("DELETE FROM matches WHERE session='lot'");
+  // un match hors saison reste visible, sans compter pour la saison ni le titre
+  const past = new Date(Date.now() - 40 * 864e5), md = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(5, 10).replace('02-29', '02-28');
+  await add('S', Date.parse(past.toISOString().slice(0, 10)));
+  await owner('POST', `/clubs/${id}/season`, { start: md(-35), end: md(100) });
+  const [inside, everything] = [await feed(owner, 'period=season'), await feed(owner)];
+  assert.equal(everything.total, inside.total + 1);
+  assert.deepEqual([everything.matches.at(-1).off, everything.matches[0].off], [true, false]);
+  const lead = (await owner('GET', `/clubs/${id}?period=all`)).players.find((p) => p.id === anaId);
+  assert.ok(lead.season < lead.stats.points, 'titre sans le match hors saison');
   await db.execute("DELETE FROM matches WHERE session='lot'");
 
   // réactions : une par joueur, modifiable, annulable
