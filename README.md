@@ -1,12 +1,19 @@
 # Smashboard
 
-Leaderboard non officiel pour clubs de badminton. Node 22.13 ou plus, aucune dépendance.
+Leaderboard non officiel pour clubs de badminton. Node 22, base SQLite/Turso.
 
+- `npm install`
 - `npm run demo` : club fictif sur http://localhost:3210 (code et mot de passe dans `demo.js`)
-- `npm start` : site réel sur http://localhost:3000, données dans `data/smashboard.db` (`PORT` pour changer de port)
+- `npm start` : site sur http://localhost:3000, données dans `data/smashboard.db`
 - `npm test` : tests
 
-En ligne, servir en HTTPS avec `NODE_ENV=production` (cookies sécurisés) et sauvegarder `data/`.
-Derrière un proxy, les limites de tentatives voient l'adresse du proxy : limiter aussi côté proxy.
-
 Règles de points et badges : `scoring.js`. Annuaire des clubs : `clubs-api.js`.
+
+## Mise en ligne gratuite (Render + Turso)
+
+1. Sur [Turso](https://turso.tech), créer une base en Europe, puis copier son URL (`libsql://…`) et créer un jeton d'accès en lecture et écriture.
+2. Sur [Render](https://dashboard.render.com), choisir New > Blueprint et ce dépôt. `render.yaml` règle le reste.
+3. Quand Render les demande, coller `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN`. Ne jamais les mettre dans le dépôt.
+
+Les tables se créent au premier démarrage. Le site refuse de démarrer en production sans ces deux valeurs.
+L'offre gratuite met le site en veille après 15 minutes sans visite ; le réveil prend environ une minute.

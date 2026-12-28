@@ -1,8 +1,9 @@
 import http from 'node:http';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual, createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { DatabaseSync } from 'node:sqlite';
+import { createClient } from '@libsql/client';
 import * as rules from './scoring.js';
 import * as publicClubs from './clubs-api.js';
 
@@ -10,8 +11,6 @@ const scrypt = promisify(scryptCb);
 const DAY = 864e5;
 
 const SCHEMA = `
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS clubs(id INTEGER PRIMARY KEY, siren TEXT UNIQUE, name TEXT NOT NULL, city TEXT NOT NULL, postcode TEXT NOT NULL, key TEXT NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE, admin_pass TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), admin INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS players(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, gender TEXT NOT NULL CHECK(gender IN ('F','H')), licence TEXT, cote_s INTEGER NOT NULL, cote_d INTEGER NOT NULL, cote_m INTEGER NOT NULL, verified INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, cote_at INTEGER NOT NULL);
@@ -63,23 +62,25 @@ async function checkPassword(pw, stored) {
   return timingSafeEqual(await scrypt(pw, Buffer.from(salt, 'hex'), 32), Buffer.from(hash, 'hex'));
 }
 
-export function createApp({ dbPath = 'data/smashboard.db', clubsApi = publicClubs, secureCookie = false } = {}) {
-  if (dbPath !== ':memory:') mkdirSync('data', { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  db.exec(SCHEMA);
-  const one = (sql, ...p) => db.prepare(sql).get(...p);
-  const all = (sql, ...p) => db.prepare(sql).all(...p);
-  const run = (sql, ...p) => db.prepare(sql).run(...p);
-  const tx = (fn) => {
-    db.exec('BEGIN');
-    try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+/** Base : `url` désigne Turso (libsql://…) ou un fichier local (file:…). */
+export async function createApp({ url = 'file:data/smashboard.db', authToken, clubsApi = publicClubs, production = false } = {}) {
+  if (url === 'file:data/smashboard.db') mkdirSync('data', { recursive: true });
+  const db = createClient({ url, authToken });
+  await db.executeMultiple(SCHEMA);
+  const all = async (sql, ...args) => {
+    const r = await db.execute({ sql, args });
+    return r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c, row[i]])));
   };
+  const one = async (sql, ...args) => (await all(sql, ...args))[0];
+  const run = async (sql, ...args) => Number((await db.execute({ sql, args })).lastInsertRowid ?? 0);
+  // Tout ou rien, en un seul envoi : Turso coupe les transactions interactives après 5 s.
+  const batch = (list) => db.batch(list.map(([sql, ...args]) => ({ sql, args })), 'write');
 
-  const getClub = (id) => one('SELECT * FROM clubs WHERE id=?', id) || fail(404, 'Ce club n’a pas de leaderboard.');
+  const getClub = async (id) => (await one('SELECT * FROM clubs WHERE id=?', id)) || fail(404, 'Ce club n’a pas de leaderboard.');
   const getPlayer = (id, clubId) => one('SELECT * FROM players WHERE id=? AND club_id=? AND active=1', Number(id) || 0, clubId);
   const addPlayer = (clubId, name, p, licence, verified) =>
-    Number(run('INSERT INTO players(club_id,name,gender,licence,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,?,?,?,?)',
-      clubId, name, p.gender, licence, p.s, p.d, p.m, verified ? 1 : 0, Date.now()).lastInsertRowid);
+    ['INSERT INTO players(club_id,name,gender,licence,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,?,?,?,?)',
+      clubId, name, p.gender, licence, p.s, p.d, p.m, verified ? 1 : 0, Date.now()];
   const nameTaken = (clubId, name) => one('SELECT 1 FROM players WHERE club_id=? AND active=1 AND lower(name)=lower(?)', clubId, name);
 
   const shapeMatch = (m) => ({
@@ -99,31 +100,34 @@ export function createApp({ dbPath = 'data/smashboard.db', clubsApi = publicClub
   const hits = new Map();
   const recent = (key) => (hits.get(key) || []).filter((t) => Date.now() - t < 15 * 60e3);
   const hit = (key) => { if (hits.size > 5000) hits.clear(); hits.set(key, [...recent(key), Date.now()]); };
+  const unhit = (key) => hits.set(key, recent(key).slice(0, -1));
   const limit = (key, max) => { if (recent(key).length >= max) fail(429, 'Trop de tentatives. Réessayez dans 15 minutes.'); };
 
   // Un cookie par club : un appareil peut suivre plusieurs clubs.
-  function openSession(clubId, admin, res) {
+  async function openSession(clubId, admin, res) {
     const token = randomBytes(32).toString('hex');
-    run('DELETE FROM sessions WHERE expires<?', Date.now());
-    run('INSERT INTO sessions VALUES(?,?,?,?)', sha(token), clubId, admin ? 1 : 0, Date.now() + 365 * DAY);
+    await batch([
+      ['DELETE FROM sessions WHERE expires<?', Date.now()],
+      ['INSERT INTO sessions VALUES(?,?,?,?)', sha(token), clubId, admin ? 1 : 0, Date.now() + 365 * DAY],
+    ]);
     setCookie(res, clubId, token, 365 * 86400);
   }
   const setCookie = (res, clubId, token, age) =>
-    res.setHeader('Set-Cookie', `club${clubId}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${secureCookie ? '; Secure' : ''}`);
+    res.setHeader('Set-Cookie', `club${clubId}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${production ? '; Secure' : ''}`);
   const sessionFor = (req, clubId) => {
     const token = new RegExp(`(?:^|;\\s*)club${clubId}=([a-f0-9]{64})`).exec(req.headers.cookie || '')?.[1];
     return token ? one('SELECT * FROM sessions WHERE token=? AND club_id=? AND expires>?', sha(token), clubId, Date.now()) : null;
   };
 
   /** Vérifie et calcule un match ; `old` garde la probabilité d'origine si les joueurs n'ont pas changé. */
-  function readMatch(club, body, old) {
+  async function readMatch(club, body, old) {
     const disc = ['S', 'D', 'M'].includes(body.disc) ? body.disc : fail(400, 'Choisissez simple, double ou mixte.');
     const size = disc === 'S' ? 1 : 2;
-    const side = (ids) => {
+    const side = async (ids) => {
       if (!Array.isArray(ids) || ids.length !== size) fail(400, `Il faut ${size} joueur${size > 1 ? 's' : ''} de chaque côté.`);
-      return ids.map((id) => getPlayer(id, club.id) || fail(400, 'Choisissez tous les joueurs.'));
+      return Promise.all(ids.map(async (id) => (await getPlayer(id, club.id)) || fail(400, 'Choisissez tous les joueurs.')));
     };
-    const A = side(body.a), B = side(body.b), ids = [...A, ...B].map((p) => p.id);
+    const A = await side(body.a), B = await side(body.b), ids = [...A, ...B].map((p) => p.id);
     if (new Set(ids).size !== ids.length) fail(400, 'Un joueur ne peut apparaître qu’une fois.');
     if (disc === 'M' && ![A, B].every((s) => s[0].gender !== s[1].gender)) fail(400, 'En mixte, chaque paire réunit une femme et un homme.');
     const target = Number(body.target) === 15 ? 15 : 21;
@@ -138,24 +142,25 @@ export function createApp({ dbPath = 'data/smashboard.db', clubsApi = publicClub
 
   // [méthode, motif, accès, traitement] — accès : null, 'member' ou 'admin' du club dont l'id ouvre le chemin
   const routes = [
-    ['GET', /^\/api\/me$/, null, ({ req }) => {
+    ['GET', /^\/api\/me$/, null, async ({ req }) => {
       const ids = [...(req.headers.cookie || '').matchAll(/(?:^|;\s*)club(\d+)=/g)].slice(0, 50).map((m) => Number(m[1]));
-      return { clubs: ids.filter((id) => sessionFor(req, id)).map((id) => one('SELECT id,name,city FROM clubs WHERE id=?', id)), badges: rules.BADGES };
+      const clubs = await Promise.all(ids.map(async (id) => (await sessionFor(req, id)) && one('SELECT id,name,city FROM clubs WHERE id=?', id)));
+      return { clubs: clubs.filter(Boolean) };
     }],
 
     ['GET', /^\/api\/search$/, null, async ({ query }) => {
       const q = str(query.get('q'), 'Recherche', 80, 2);
       const like = '%' + clubKey(q, '').replace(/ /g, '%') + '%';
-      const local = all('SELECT id,siren,name,city,postcode FROM clubs WHERE key LIKE ? OR lower(city) LIKE ? LIMIT 20', like, '%' + q.toLowerCase() + '%');
+      const local = await all('SELECT id,siren,name,city,postcode FROM clubs WHERE key LIKE ? OR lower(city) LIKE ? LIMIT 20', like, '%' + q.toLowerCase() + '%');
       let found = [], apiDown = false;
       try { found = await clubsApi.searchClubs(q); } catch (e) { apiDown = true; console.error(e.message); }
       const results = local.map((c) => ({ ...c, club_id: c.id }));
-      for (const c of found) {
-        if (results.some((r) => r.siren === c.siren)) continue;
-        const known = one('SELECT id FROM clubs WHERE siren=? OR key=?', c.siren, clubKey(c.name, c.postcode));
-        if (known && results.some((r) => r.club_id === known.id)) continue;
-        results.push({ ...c, club_id: known?.id ?? null });
-      }
+      const keys = found.map((c) => clubKey(c.name, c.postcode)), marks = found.map(() => '?').join();
+      const known = found.length ? await all(`SELECT id,siren,key FROM clubs WHERE siren IN (${marks}) OR key IN (${marks})`, ...found.map((c) => c.siren), ...keys) : [];
+      found.forEach((c, i) => {
+        const id = known.find((k) => k.siren === c.siren || k.key === keys[i])?.id ?? null;
+        if (!id || !results.some((r) => r.club_id === id)) results.push({ ...c, club_id: id });
+      });
       return { results, apiDown };
     }],
 
@@ -176,148 +181,172 @@ export function createApp({ dbPath = 'data/smashboard.db', clubsApi = publicClub
       }
       const pass = await hashPassword(pw);
       const key = clubKey(info.name, info.postcode);
-      const existing = one('SELECT id FROM clubs WHERE key=? OR (siren IS NOT NULL AND siren=?)', key, info.siren);
-      if (existing) fail(409, 'Ce club a déjà un leaderboard.', { club_id: existing.id });
+      const findClub = () => one('SELECT id FROM clubs WHERE key=? OR (siren IS NOT NULL AND siren=?)', key, info.siren);
+      const refuse = (c) => fail(409, 'Ce club a déjà un leaderboard.', { club_id: c.id });
+      const existing = await findClub();
+      if (existing) refuse(existing);
       hit('create:' + ip);
-      return tx(() => {
-        const id = Number(run('INSERT INTO clubs(siren,name,city,postcode,key,code,admin_pass,created_at) VALUES(?,?,?,?,?,?,?,?)',
-          info.siren, info.name, info.city, info.postcode, key, newCode(), pass, Date.now()).lastInsertRowid);
-        const player_id = addPlayer(id, playerName, me, null, true);
-        openSession(id, true, res);
-        return { id, player_id };
-      });
+      const code = newCode();
+      const [sql, , ...args] = addPlayer(null, playerName, me, null, true);
+      let r;
+      try {
+        r = await batch([
+          ['INSERT INTO clubs(siren,name,city,postcode,key,code,admin_pass,created_at) VALUES(?,?,?,?,?,?,?,?)', info.siren, info.name, info.city, info.postcode, key, code, pass, Date.now()],
+          [sql.replace('VALUES(?', 'VALUES((SELECT id FROM clubs WHERE code=?)'), code, ...args],
+        ]);
+      } catch (e) {
+        const twin = await findClub(); // créé au même instant par quelqu'un d'autre
+        if (twin) refuse(twin);
+        throw e;
+      }
+      const id = Number(r[0].lastInsertRowid);
+      await openSession(id, true, res);
+      return { id, player_id: Number(r[1].lastInsertRowid) };
     }],
 
-    ['POST', /^\/api\/join$/, null, ({ body, req, res, ip }) => {
+    ['POST', /^\/api\/join$/, null, async ({ body, req, res, ip }) => {
       limit('code:' + ip, 20);
-      const club = one('SELECT id FROM clubs WHERE code=?', cleanCode(body.code));
-      if (!club) { hit('code:' + ip); fail(404, 'Ce code ne correspond à aucun club.'); }
-      if (!sessionFor(req, club.id)) openSession(club.id, false, res);
+      hit('code:' + ip);
+      const club = await one('SELECT id FROM clubs WHERE code=?', cleanCode(body.code));
+      if (!club) fail(404, 'Ce code ne correspond à aucun club.');
+      unhit('code:' + ip);
+      if (!(await sessionFor(req, club.id))) await openSession(club.id, false, res);
       return { id: club.id };
     }],
 
     ['POST', /^\/api\/clubs\/(\d+)\/admin$/, null, async ({ params, body, res, ip }) => {
-      const club = getClub(params[0]), key = `admin:${club.id}:${ip}`;
-      limit(key, 10);
-      if (!(await checkPassword(String(body.password || '').slice(0, 200), club.admin_pass))) { hit(key); fail(401, 'Mot de passe incorrect.'); }
-      openSession(club.id, true, res);
+      const club = await getClub(params[0]), key = `admin:${club.id}:${ip}`, total = `admin:${club.id}`;
+      limit(key, 10); limit(total, 100);
+      hit(key); hit(total);
+      if (!(await checkPassword(String(body.password || '').slice(0, 200), club.admin_pass))) fail(401, 'Mot de passe incorrect.');
+      unhit(key); unhit(total);
+      await openSession(club.id, true, res);
       return {};
     }],
 
-    ['POST', /^\/api\/clubs\/(\d+)\/leave$/, 'member', ({ params, session, res }) => {
-      run('DELETE FROM sessions WHERE token=?', session.token);
+    ['POST', /^\/api\/clubs\/(\d+)\/leave$/, 'member', async ({ params, session, res }) => {
+      await run('DELETE FROM sessions WHERE token=?', session.token);
       setCookie(res, params[0], '', 0);
       return {};
     }],
 
-    ['POST', /^\/api\/clubs\/(\d+)\/contact$/, null, ({ params, body, ip }) => {
-      const club = getClub(params[0]);
+    ['POST', /^\/api\/clubs\/(\d+)\/contact$/, null, async ({ params, body, ip }) => {
+      const club = await getClub(params[0]);
       limit('msg:' + ip, 5);
-      run('INSERT INTO messages(club_id,name,contact,body,created_at) VALUES(?,?,?,?,?)', club.id,
+      await run('INSERT INTO messages(club_id,name,contact,body,created_at) VALUES(?,?,?,?,?)', club.id,
         str(body.name, 'Votre nom', 60, 2), str(body.contact, 'E-mail ou téléphone', 120, 5), str(body.message, 'Message', 1000), Date.now());
       hit('msg:' + ip);
       return {};
     }],
 
-    ['DELETE', /^\/api\/clubs\/(\d+)\/messages\/(\d+)$/, 'admin', ({ params }) => {
-      run('DELETE FROM messages WHERE id=? AND club_id=?', params[1], params[0]);
+    ['DELETE', /^\/api\/clubs\/(\d+)\/messages\/(\d+)$/, 'admin', async ({ params }) => {
+      await run('DELETE FROM messages WHERE id=? AND club_id=?', params[1], params[0]);
       return {};
     }],
 
-    ['POST', /^\/api\/clubs\/(\d+)\/code$/, 'admin', ({ params }) => tx(() => {
+    ['POST', /^\/api\/clubs\/(\d+)\/code$/, 'admin', async ({ params }) => {
       const code = newCode();
-      run('UPDATE clubs SET code=? WHERE id=?', code, params[0]);
-      run('DELETE FROM sessions WHERE club_id=? AND admin=0', params[0]);
+      await batch([
+        ['UPDATE clubs SET code=? WHERE id=?', code, params[0]],
+        ['DELETE FROM sessions WHERE club_id=? AND admin=0', params[0]],
+      ]);
       return { code };
-    })],
+    }],
 
-    ['GET', /^\/api\/clubs\/(\d+)$/, null, ({ params, req, query }) => {
-      const club = getClub(params[0]), session = sessionFor(req, club.id);
+    ['GET', /^\/api\/clubs\/(\d+)$/, null, async ({ params, req, query }) => {
+      const club = await getClub(params[0]), session = await sessionFor(req, club.id);
       const base = {
         id: club.id, name: club.name, city: club.city, postcode: club.postcode, member: !!session, admin: !!session?.admin,
-        count: one('SELECT COUNT(*) n FROM players WHERE club_id=? AND active=1', club.id).n,
+        count: (await one('SELECT COUNT(*) n FROM players WHERE club_id=? AND active=1', club.id)).n,
       };
       if (!session) return base; // les noms et résultats restent dans le club
-      const scored = rules.scoreMatches(all('SELECT * FROM matches WHERE club_id=?', club.id).map(shapeMatch));
+      const [matches, players, messages] = await Promise.all([
+        all('SELECT * FROM matches WHERE club_id=?', club.id),
+        all('SELECT * FROM players WHERE club_id=? ORDER BY name COLLATE NOCASE', club.id),
+        session.admin ? all('SELECT id,name,contact,body,created_at FROM messages WHERE club_id=? ORDER BY id DESC', club.id) : [],
+      ]);
+      const scored = rules.scoreMatches(matches.map(shapeMatch));
       const disc = query.get('disc'), from = periodStart(query.get('period'));
       const shown = scored.filter((m) => m.played_at >= from && (!disc || m.disc === disc));
       return {
         ...base, code: club.code,
-        players: all('SELECT * FROM players WHERE club_id=? ORDER BY name COLLATE NOCASE', club.id).map((p) => ({
+        players: players.map((p) => ({
           id: p.id, name: p.name, gender: p.gender, cote_s: p.cote_s, cote_d: p.cote_d, cote_m: p.cote_m,
           verified: !!p.verified, cote_at: p.cote_at, active: !!p.active,
           stats: rules.playerStats(p.id, shown), badges: rules.playerStats(p.id, scored).badges,
         })),
         matches: scored.slice(-200).reverse().map(({ session: by, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token })),
-        messages: session.admin ? all('SELECT id,name,contact,body,created_at FROM messages WHERE club_id=? ORDER BY id DESC', club.id) : [],
+        messages,
       };
     }],
 
-    ['POST', /^\/api\/clubs\/(\d+)\/players$/, 'member', ({ params, body }) => {
+    ['POST', /^\/api\/clubs\/(\d+)\/players$/, 'member', async ({ params, body }) => {
       const name = str(body.name, 'Nom', 60, 2);
-      if (nameTaken(params[0], name)) fail(409, 'Ce nom est déjà dans la liste.');
-      return { id: addPlayer(params[0], name, profile(body), null, false) };
+      if (await nameTaken(params[0], name)) fail(409, 'Ce nom est déjà dans la liste.');
+      return { id: await run(...addPlayer(params[0], name, profile(body), null, false)) };
     }],
 
-    ['POST', /^\/api\/clubs\/(\d+)\/import$/, 'admin', ({ params, body }) => {
+    ['POST', /^\/api\/clubs\/(\d+)\/import$/, 'admin', async ({ params, body }) => {
       const clubId = params[0], list = Array.isArray(body.players) ? body.players : [];
       if (!list.length || list.length > 1000) fail(400, 'La liste doit contenir de 1 à 1000 joueurs.');
-      return tx(() => {
-        let added = 0, updated = 0;
-        list.forEach((raw, i) => {
-          try {
-            const name = str(raw?.name, 'Nom', 60, 2), p = profile(raw);
-            const licence = raw.licence ? String(raw.licence).trim() : null;
-            if (licence && !/^\d{6,10}$/.test(licence)) fail(400, 'Le numéro de licence comporte 6 à 10 chiffres.');
-            const same = (licence && one('SELECT id FROM players WHERE club_id=? AND active=1 AND licence=?', clubId, licence))
-              || one('SELECT id FROM players WHERE club_id=? AND active=1 AND lower(name)=lower(?) AND (licence IS NULL OR ? IS NULL)', clubId, name, licence);
-            if (same) {
-              run('UPDATE players SET gender=?,licence=COALESCE(?,licence),cote_s=?,cote_d=?,cote_m=?,verified=1,cote_at=? WHERE id=?', p.gender, licence, p.s, p.d, p.m, Date.now(), same.id);
-              updated++;
-            } else { addPlayer(clubId, name, p, licence, true); added++; }
-          } catch (e) { if (e.status) e.message = `Ligne ${i + 1} : ${e.message}`; throw e; }
-        });
-        return { added, updated };
+      const known = await all('SELECT id,name,licence FROM players WHERE club_id=? AND active=1', clubId);
+      const lower = (n) => n.toLowerCase();
+      list.forEach((raw, i) => {
+        try {
+          const name = str(raw?.name, 'Nom', 60, 2), p = profile(raw);
+          const licence = raw.licence ? String(raw.licence).trim() : null;
+          if (licence && !/^\d{6,10}$/.test(licence)) fail(400, 'Le numéro de licence comporte 6 à 10 chiffres.');
+          const same = (licence && known.find((k) => k.licence === licence))
+            || known.find((k) => lower(k.name) === lower(name) && (!k.licence || !licence));
+          if (same) { same.p = p; same.licence ||= licence; } else known.push({ name, licence, p });
+        } catch (e) { if (e.status) e.message = `Ligne ${i + 1} : ${e.message}`; throw e; }
       });
+      const changed = known.filter((k) => k.p), added = changed.filter((k) => !k.id).length;
+      await batch(changed.map(({ id, name, licence, p }) => (id
+        ? ['UPDATE players SET gender=?,licence=?,cote_s=?,cote_d=?,cote_m=?,verified=1,cote_at=? WHERE id=?', p.gender, licence, p.s, p.d, p.m, Date.now(), id]
+        : addPlayer(clubId, name, p, licence, true))));
+      return { added, updated: changed.length - added };
     }],
 
-    ['PATCH', /^\/api\/clubs\/(\d+)\/players\/(\d+)$/, 'member', ({ params, body, session }) => {
-      const p = getPlayer(params[1], params[0]) || fail(404, 'Joueur introuvable.');
+    ['PATCH', /^\/api\/clubs\/(\d+)\/players\/(\d+)$/, 'member', async ({ params, body, session }) => {
+      const p = (await getPlayer(params[1], params[0])) || fail(404, 'Joueur introuvable.');
       const n = profile(body);
-      run('UPDATE players SET gender=?,cote_s=?,cote_d=?,cote_m=?,verified=?,cote_at=? WHERE id=?', n.gender, n.s, n.d, n.m, session.admin, Date.now(), p.id);
+      await run('UPDATE players SET gender=?,cote_s=?,cote_d=?,cote_m=?,verified=?,cote_at=? WHERE id=?', n.gender, n.s, n.d, n.m, session.admin, Date.now(), p.id);
       return {};
     }],
 
-    ['DELETE', /^\/api\/clubs\/(\d+)\/players\/(\d+)$/, 'admin', ({ params }) => {
-      const p = getPlayer(params[1], params[0]) || fail(404, 'Joueur introuvable.');
+    ['DELETE', /^\/api\/clubs\/(\d+)\/players\/(\d+)$/, 'admin', async ({ params }) => {
+      const p = (await getPlayer(params[1], params[0])) || fail(404, 'Joueur introuvable.');
       // les matchs joués restent, sans le nom
-      run("UPDATE players SET active=0,licence=NULL,name='Ancien joueur' WHERE id=?", p.id);
-      run("UPDATE matches SET author='Ancien joueur' WHERE club_id=? AND author=?", params[0], p.name);
+      await batch([
+        ["UPDATE players SET active=0,licence=NULL,name='Ancien joueur' WHERE id=?", p.id],
+        ["UPDATE matches SET author='Ancien joueur' WHERE club_id=? AND author=?", params[0], p.name],
+      ]);
       return {};
     }],
 
-    ['POST', /^\/api\/clubs\/(\d+)\/matches$/, 'member', ({ params, body, session }) => {
-      const club = getClub(params[0]);
-      const author = getPlayer(body.me, club.id) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
-      const id = run('INSERT INTO matches(disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,club_id,author,session,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        ...readMatch(club, body), club.id, author.name, session.token, Date.now()).lastInsertRowid;
-      return { id: Number(id) };
+    ['POST', /^\/api\/clubs\/(\d+)\/matches$/, 'member', async ({ params, body, session }) => {
+      const club = await getClub(params[0]);
+      const author = (await getPlayer(body.me, club.id)) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
+      const id = await run('INSERT INTO matches(disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,club_id,author,session,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ...(await readMatch(club, body)), club.id, author.name, session.token, Date.now());
+      return { id };
     }],
 
-    ['PATCH', /^\/api\/clubs\/(\d+)\/matches\/(\d+)$/, 'member', ({ params, body, session }) => {
-      const old = editable(params, session);
-      run('UPDATE matches SET disc=?,a1=?,a2=?,b1=?,b2=?,sets=?,target=?,winner=?,prob_a=?,played_at=? WHERE id=?', ...readMatch(getClub(params[0]), body, old), old.id);
+    ['PATCH', /^\/api\/clubs\/(\d+)\/matches\/(\d+)$/, 'member', async ({ params, body, session }) => {
+      const old = await editable(params, session);
+      await run('UPDATE matches SET disc=?,a1=?,a2=?,b1=?,b2=?,sets=?,target=?,winner=?,prob_a=?,played_at=? WHERE id=?', ...(await readMatch(await getClub(params[0]), body, old)), old.id);
       return { id: old.id };
     }],
 
-    ['DELETE', /^\/api\/clubs\/(\d+)\/matches\/(\d+)$/, 'member', ({ params, session }) => {
-      run('DELETE FROM matches WHERE id=?', editable(params, session).id);
+    ['DELETE', /^\/api\/clubs\/(\d+)\/matches\/(\d+)$/, 'member', async ({ params, session }) => {
+      await run('DELETE FROM matches WHERE id=?', (await editable(params, session)).id);
       return {};
     }],
   ];
 
-  function editable(params, session) {
-    const m = one('SELECT * FROM matches WHERE id=? AND club_id=?', params[1], params[0]) || fail(404, 'Match introuvable.');
+  async function editable(params, session) {
+    const m = (await one('SELECT * FROM matches WHERE id=? AND club_id=?', params[1], params[0])) || fail(404, 'Match introuvable.');
     if (!session.admin && m.session !== session.token) fail(403, 'Seuls l’appareil qui a déclaré ce match et le créateur peuvent le modifier.');
     return m;
   }
@@ -326,6 +355,9 @@ export function createApp({ dbPath = 'data/smashboard.db', clubsApi = publicClub
     '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
     '/scoring.js': ['../scoring.js', 'text/javascript'],
   };
+
+  // Render passe par Cloudflare, qui impose cf-connecting-ip ; x-forwarded-for peut être falsifié par le visiteur.
+  const clientIp = (req) => (production && req.headers['cf-connecting-ip']) || req.socket.remoteAddress;
 
   async function readBody(req) {
     if (!/^application\/json\b/.test(req.headers['content-type'] || '')) fail(415, 'Format JSON attendu.');
@@ -352,11 +384,11 @@ export function createApp({ dbPath = 'data/smashboard.db', clubsApi = publicClub
         const m = method === req.method && re.exec(url.pathname);
         if (!m) continue;
         const params = m.slice(1).map(Number);
-        const session = access ? sessionFor(req, params[0]) : null;
+        const session = access ? await sessionFor(req, params[0]) : null;
         if (access && !session) fail(401, 'Entrez le code du club pour continuer.');
         if (access === 'admin' && !session.admin) fail(403, 'Réservé au créateur du leaderboard.');
         const body = method === 'GET' ? {} : await readBody(req);
-        return send(200, await handler({ params, query: url.searchParams, body, session, req, res, ip: req.socket.remoteAddress }));
+        return send(200, await handler({ params, query: url.searchParams, body, session, req, res, ip: clientIp(req) }));
       }
       fail(404, 'Page introuvable.');
     } catch (e) {
@@ -367,7 +399,14 @@ export function createApp({ dbPath = 'data/smashboard.db', clubsApi = publicClub
   return { server, db };
 }
 
-if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
-  const port = Number(process.env.PORT) || 3000;
-  createApp({ secureCookie: process.env.NODE_ENV === 'production' }).server.listen(port, () => console.log(`Smashboard : http://localhost:${port}`));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { PORT = 3000, NODE_ENV, TURSO_DATABASE_URL: url, TURSO_AUTH_TOKEN: authToken } = process.env;
+  const production = NODE_ENV === 'production';
+  // Sans Turso, un hébergeur gratuit effacerait la base à chaque mise en veille : mieux vaut refuser de démarrer.
+  if (production && !(url && authToken)) {
+    console.error('Définissez TURSO_DATABASE_URL et TURSO_AUTH_TOKEN.');
+    process.exit(1);
+  }
+  const { server } = await createApp({ url, authToken, production });
+  server.listen(PORT, () => console.log(`Smashboard : http://localhost:${PORT}`));
 }

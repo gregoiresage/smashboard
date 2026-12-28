@@ -26,7 +26,7 @@ test('3e match identique en 7 jours : points divisés par deux', () => {
 
 test('parcours complet', async (t) => {
   const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, name: 'BAD TEST', city: 'BREST', postcode: '29200' }) };
-  const { server } = createApp({ dbPath: ':memory:', clubsApi });
+  const { server } = await createApp({ url: ':memory:', clubsApi });
   await new Promise((ok) => server.listen(0, ok));
   t.after(() => server.close());
   const device = () => {
@@ -40,11 +40,14 @@ test('parcours complet', async (t) => {
       return { status: res.status, ...(await res.json()) };
     };
   };
+  const race = await Promise.all([device(), device()].map((d) => d('POST', '/clubs', { name: 'Club Jumeau', city: 'Brest', postcode: '29200', player: 'Jo', gender: 'H', password: 'motdepasse-test' })));
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409], 'créations simultanées');
+
   const owner = device(), ana = device(), bob = device(), stranger = device();
   const form = { siren: '123456789', player: 'Léa', gender: 'F', cote_s: 1000, password: 'motdepasse-test' };
   const { id, player_id: lea } = await owner('POST', '/clubs', form);
   assert.equal((await stranger('POST', '/clubs', form)).club_id, id, 'doublon signalé');
-  assert.equal((await stranger('GET', '/search?q=brest')).results[0].club_id, id);
+  assert.equal((await stranger('GET', '/search?q=bad')).results[0].club_id, id);
   assert.equal((await stranger('GET', `/clubs/${id}`)).players, undefined, 'noms cachés sans code');
   assert.equal((await stranger('POST', `/clubs/${id}/players`, { name: 'X Y', gender: 'F' })).status, 401);
 
@@ -54,6 +57,8 @@ test('parcours complet', async (t) => {
   await bob('POST', '/join', { code });
   const anaId = (await ana('POST', `/clubs/${id}/players`, { name: 'Ana', gender: 'F', cote_s: 1400 })).id;
   assert.equal((await ana('POST', `/clubs/${id}/import`, { players: [] })).status, 403);
+  assert.equal((await owner('POST', `/clubs/${id}/import`, { players: [{ name: 'Zed', gender: 'H' }, { name: 'X', gender: 'H' }] })).status, 400);
+  assert.ok(!(await owner('GET', `/clubs/${id}`)).players.some((p) => p.name === 'Zed'), 'import : tout ou rien');
   assert.deepEqual((await owner('POST', `/clubs/${id}/import`, { players: [{ name: 'ana', gender: 'F', cote_s: 1500 }, { name: 'Max', gender: 'H' }] })), { status: 200, added: 1, updated: 1 });
 
   const max = (await ana('GET', `/clubs/${id}`)).players;
