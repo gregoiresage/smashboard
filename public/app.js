@@ -350,7 +350,7 @@ async function matchForm({ c, me, byId, body }, mid) {
     <div><h2>Score</h2><p class="soft small">2 sets gagnants de ${old?.target || 15} points.</p></div>
     <div class="sets">${[0, 1, 2].map((i) => `<div class="set" ${i === 2 ? 'id="set3" hidden' : ''}><span>${i + 1}${i ? 'e' : 'er'} set</span>${[0, 1].map((s) => `<input name="s${i}${s}" type="number" inputmode="numeric" min="0" max="30" aria-label="Set ${i + 1}, ${s ? 'camp de droite' : 'camp de gauche'}" value="${old?.sets[i]?.[s] ?? ''}" required ${i === 2 ? 'disabled' : ''}>`).join('<span>-</span>')}</div>`).join('')}</div>
     <label>Date<input name="played_at" type="date" required max="${today()}" value="${old ? new Date(old.played_at).toISOString().slice(0, 10) : today()}"></label>
-    <p class="error" role="alert"></p><div class="row"><button class="primary">${old ? 'Enregistrer la correction' : 'Enregistrer le match'}</button>${old ? '<button type="button" id="del" class="danger">Supprimer le match</button>' : ''}</div></form>`;
+    <p class="error" role="alert"></p><div class="row send"><button class="primary">${old ? 'Enregistrer la correction' : 'Enregistrer le match'}</button>${old ? '<button type="button" id="del" class="danger">Supprimer le match</button>' : ''}</div></form>`;
   const ids = (s) => [sel[s + 1], disc === 'S' ? null : sel[s + 2]].filter(Boolean);
   const typed = {}, key = (i) => disc + i; // cotes saisies ou confirmées pendant cette déclaration
   // Joueurs reliés dont la cote date d'avant la dernière mise à jour : on la lit sur MyFFBaD.
