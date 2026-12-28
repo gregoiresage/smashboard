@@ -11,6 +11,7 @@ import { minorOf } from './ffbad.js';
 
 const scrypt = promisify(scryptCb);
 const DAY = 864e5;
+const FIXED_CODE = 'Le code FFBaD du club est définitif.';
 const NO_MINOR = 'Les joueurs mineurs ne peuvent pas être ajoutés.';
 
 const SCHEMA = `
@@ -237,6 +238,13 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const findReset = async (token) => (await one('SELECT r.token,r.club_id,c.name FROM resets r JOIN clubs c ON c.id=r.club_id WHERE r.token=? AND r.expires>?', sha(String(token || '')), Date.now()))
     || fail(404, 'Ce lien n’est plus valable. Demandez-en un nouveau.');
 
+  /** Numéro MyFFBaD du club qui porte ce sigle : le code étant définitif, on refuse une faute de frappe. */
+  const ffbadNumOf = async (code) => {
+    let list;
+    try { list = await ffbad.searchClubs(code); } catch { fail(502, 'MyFFBaD ne répond pas : impossible de vérifier ce code. Réessayez plus tard.'); }
+    return (list.find((c) => c.ffbad_code === code) || fail(404, `Aucun club ne porte le code ${code} sur MyFFBaD.`)).ffbad_id;
+  };
+
   // Un cookie par club : un appareil peut suivre plusieurs clubs.
   async function openSession(clubId, admin, res) {
     const token = randomBytes(32).toString('hex');
@@ -334,6 +342,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         if (!/^\d{9}$/.test(body.siren)) fail(400, 'Numéro de club invalide.');
         try { info = await clubsApi.clubBySiren(body.siren); } catch { fail(502, 'L’annuaire des clubs ne répond pas. Réessayez dans un instant.'); }
         if (!info) fail(404, 'Club introuvable dans l’annuaire.');
+        if (ffbadCode) info = { ...info, ffbad_id: await ffbadNumOf(ffbadCode) };
       } else fail(400, 'Choisissez votre club dans les résultats de la recherche.');
       const pass = await newPassword(body.password);
       const key = clubKey(info.name, info.postcode);
@@ -379,12 +388,14 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     }],
 
     ['PATCH', /^\/api\/clubs\/(\d+)$/, 'admin', async ({ params, body }) => {
-      const code = ffbadCodeOf(body.ffbad_code);
-      if (code && await one('SELECT 1 FROM clubs WHERE ffbad_code=? AND id<>?', code, params[0])) fail(409, 'Un autre club utilise déjà ce code.');
-      if (code !== (await getClub(params[0])).ffbad_code) {
-        await batch([['DELETE FROM roster WHERE club_id=?', params[0]], ['UPDATE clubs SET ffbad_code=?,ffbad_num=NULL,roster_at=NULL WHERE id=?', code, params[0]]]);
-        if (code) preload(params[0]);
-      }
+      // définitif : on ne peut que compléter un club créé sans code (MyFFBaD était en panne), une seule fois
+      if ((await getClub(params[0])).ffbad_code) fail(403, FIXED_CODE);
+      const code = ffbadCodeOf(body.ffbad_code) || fail(400, 'Indiquez le code FFBaD du club.');
+      const num = await ffbadNumOf(code);
+      if (await one('SELECT 1 FROM clubs WHERE ffbad_code=?', code)) fail(409, 'Un autre club utilise déjà ce code.');
+      const set = await db.execute({ sql: 'UPDATE clubs SET ffbad_code=?,ffbad_num=?,roster_at=NULL WHERE id=? AND ffbad_code IS NULL', args: [code, num, params[0]] });
+      if (!set.rowsAffected) fail(403, FIXED_CODE);
+      preload(params[0]);
       return {};
     }],
 

@@ -29,7 +29,7 @@ test('3e match identique en 7 jours : points divisés par deux', () => {
 test('parcours complet', async (t) => {
   const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, city: 'BREST', postcode: '29200', name: { 222222222: 'Club Jumeau', 333333333: 'Club Robot', 444444444: 'Autre nom' }[s] || 'BAD TEST' }) };
   let ffbadDown = true;
-  const ffbad = { searchClubs: async () => { if (ffbadDown) throw new Error('en panne (voulu)'); return [{ ffbad_id: '9', ffbad_code: 'TST29', name: 'CLUB FFBAD', city: 'QUIMPER', postcode: '29000' }]; } };
+  const ffbad = { searchClubs: async (q) => { if (ffbadDown) throw new Error('en panne (voulu)'); if (['ROB56', 'AB13-29'].includes(q)) return [{ ffbad_id: '9', ffbad_code: q }]; return [{ ffbad_id: '9', ffbad_code: 'TST29', name: 'CLUB FFBAD', city: 'QUIMPER', postcode: '29000' }]; } };
   const people = [{ ffbad_id: '70', licence: '07000070', name: 'Zoé TEST', gender: 'F', club: 'TST29', club_id: '9', category: 'Sen', series: ['D9', null, null] }, { ffbad_id: '71', licence: '07000071', name: 'Luc TEST', gender: 'H', club: 'TST29', club_id: '9', category: 'Jun2', series: ['D9', 'D9', 'D9'] }];
   let official = { date: new Date().toISOString().slice(0, 10), s: 1000, d: null, m: 900 };
   ffbad.searchPlayers = async (q) => people.filter((p) => p.licence === q || p.name.includes(q));
@@ -204,7 +204,10 @@ test('parcours complet', async (t) => {
 
   // code FFBaD du club
   assert.equal((await ana('PATCH', `/clubs/${id}`, { ffbad_code: 'AB13' })).status, 403);
-  assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code: 'ab13-29' })).status, 200);
+  assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code: 'FAUX99' })).status, 404, 'code inconnu de MyFFBaD');
+  assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code: '' })).status, 400);
+  assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code: 'ab13-29' })).status, 200, 'complété une fois');
+  for (const ffbad_code of ['ROB56', 'TST29', '']) assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code })).status, 403, 'définitif');
   assert.equal((await owner('GET', `/clubs/${id}`)).ffbad_code, 'AB13-29');
   const twin = await stranger('POST', '/clubs', { ...form, siren: '444444444', ffbad_code: 'AB13-29' });
   assert.deepEqual([twin.status, twin.club_id], [409, id], 'même code : même club');
