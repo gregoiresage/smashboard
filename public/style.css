@@ -121,3 +121,4 @@ dialog .gain { font-size: 1.5rem; font-weight: 700; } dialog .badges { width: 10
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; } legend { font-weight: 600; padding: 0; margin-bottom: .3rem; } fieldset .row { flex-wrap: nowrap; } fieldset select { min-width: 0; }
 .set[hidden] { display: none; }
 @media (max-width: 480px) { .send { justify-content: center; } .send button, .declare { width: 100%; justify-content: center; text-align: center; } }
+#kind { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem; min-height: 1.6rem; } .sizes button { min-height: 2.9rem; } .sizes .disc { margin: 0 .5rem 0 0; }

@@ -138,7 +138,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const db = client || createClient({ url, authToken });
   await db.executeMultiple(SCHEMA);
   // Bases plus anciennes : on ajoute les colonnes manquantes, sans toucher aux données.
-  for (const [table, col, type] of [['clubs', 'season_start', 'TEXT'], ['clubs', 'season_end', 'TEXT'], ['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['players', 'ffbad_id', 'TEXT'], ['clubs', 'ffbad_code', 'TEXT'], ['clubs', 'ffbad_num', 'TEXT'], ['clubs', 'roster_at', 'INTEGER'], ['roster', 'category', 'TEXT'], ['matches', 'cotes', 'TEXT']]) {
+  for (const [table, col, type] of [['clubs', 'season_start', 'TEXT'], ['clubs', 'season_end', 'TEXT'], ['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['players', 'ffbad_id', 'TEXT'], ['clubs', 'ffbad_code', 'TEXT'], ['clubs', 'ffbad_num', 'TEXT'], ['clubs', 'roster_at', 'INTEGER'], ['roster', 'category', 'TEXT'], ['matches', 'cotes', 'TEXT'], ['matches', 'inter', 'INTEGER']]) {
     const have = (await db.execute(`PRAGMA table_info(${table})`)).rows.map((r) => r.name);
     if (!have.includes(col)) await db.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
   }
@@ -150,6 +150,11 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const run = async (sql, ...args) => Number((await db.execute({ sql, args })).lastInsertRowid ?? 0);
   // Tout ou rien, en un seul envoi : Turso coupe les transactions interactives après 5 s.
   const batch = (list) => db.batch(list.map(([sql, ...args]) => ({ sql, args })), 'write');
+
+  // Intergenre : `disc` reste 'D' en base (même cote, et la table n'accepte que S, D et M), `inter` vaut 1.
+  // Les doubles déclarés avant cette catégorie sont classés ici ; leurs points ne changent pas.
+  const women = (x, y) => `(SELECT COUNT(*) FROM players WHERE id IN (${x},${y}) AND gender='F')`;
+  await run(`UPDATE matches SET inter=(disc='D' AND ${women('a1', 'a2')}<>${women('b1', 'b2')}) WHERE inter IS NULL`);
 
   // Matchs d'avant la conservation des cotes : on les retrouve si elles n'ont pas changé depuis,
   // c'est-à-dire si elles sont antérieures au match et redonnent exactement ses chances de gagner.
@@ -236,7 +241,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   }
 
   const shapeMatch = (m) => ({
-    id: m.id, disc: m.disc, a: [m.a1, m.a2].filter(Boolean), b: [m.b1, m.b2].filter(Boolean), sets: JSON.parse(m.sets),
+    id: m.id, disc: m.inter ? 'I' : m.disc, a: [m.a1, m.a2].filter(Boolean), b: [m.b1, m.b2].filter(Boolean), sets: JSON.parse(m.sets),
     target: m.target, winner: m.winner, prob_a: m.prob_a, author: m.author, session: m.session, played_at: m.played_at,
     cotes: m.cotes && JSON.parse(m.cotes),
   });
@@ -306,20 +311,19 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
    * `old` garde la probabilité d'origine si ni les joueurs ni les cotes n'ont changé.
    */
   async function readMatch(club, body, session, old) {
-    const disc = ['S', 'D', 'M'].includes(body.disc) ? body.disc : fail(400, 'Choisissez simple, double ou mixte.');
-    const size = disc === 'S' ? 1 : 2;
+    const size = body.a?.length === 2 ? 2 : 1; // la discipline n'est pas demandée : elle se déduit des joueurs
     const side = async (ids) => {
       if (!Array.isArray(ids) || ids.length !== size) fail(400, `Il faut ${size} joueur${size > 1 ? 's' : ''} de chaque côté.`);
       return Promise.all(ids.map(async (id) => (await getPlayer(id, club.id)) || fail(400, 'Choisissez tous les joueurs.')));
     };
     const A = await side(body.a), B = await side(body.b), ids = [...A, ...B].map((p) => p.id);
     if (new Set(ids).size !== ids.length) fail(400, 'Un joueur ne peut apparaître qu’une fois.');
-    if (disc === 'M' && ![A, B].every((s) => s[0].gender !== s[1].gender)) fail(400, 'En mixte, chaque paire réunit une femme et un homme.');
+    const kind = rules.discOf(...[A, B].map((s) => s.map((p) => p.gender))), inter = kind === 'I' ? 1 : 0, disc = inter ? 'D' : kind;
     const target = old?.target || 15; // sets de 15 ; un ancien match en 21 garde son format
     const winner = rules.matchWinner(body.sets, target) || fail(400, `Ce score n’est pas celui d’un match terminé en 2 sets gagnants de ${target} points.`);
     const played = Date.parse(body.played_at);
     if (!Number.isFinite(played) || played > Date.now() + DAY || played < Date.now() - 366 * DAY) fail(400, 'La date du match n’est pas valide.');
-    const col = { S: 'cote_s', D: 'cote_d', M: 'cote_m' }[disc];
+    const col = 'cote_' + rules.COTE_OF[kind];
     const at = col.replace('cote', 'at'), updates = [];
     for (const p of [...A, ...B]) {
       const given = body.cotes?.[p.id];
@@ -335,7 +339,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     const same = old && !updates.length && old.disc === disc && [old.a1, old.a2, old.b1, old.b2].filter(Boolean).join() === ids.join();
     const cotes = same ? old.cotes : JSON.stringify(snapshot(A, B, disc));
     const prob = same ? old.prob_a : rules.winProbability(rules.pairCote(A.map((p) => p[col])), rules.pairCote(B.map((p) => p[col])));
-    return { row: [disc, A[0].id, A[1]?.id ?? null, B[0].id, B[1]?.id ?? null, JSON.stringify(body.sets), target, winner, prob, played, cotes], updates };
+    return { row: [disc, A[0].id, A[1]?.id ?? null, B[0].id, B[1]?.id ?? null, JSON.stringify(body.sets), target, winner, prob, played, cotes, inter], updates };
   }
 
   // [méthode, motif, accès, traitement] — accès : null, 'member' ou 'admin' du club dont l'id ouvre le chemin, ou 'super'
@@ -693,7 +697,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const scored = rules.scoreMatches((await all('SELECT * FROM matches WHERE club_id=?', params[0])).map(shapeMatch)).reverse();
       const dates = seasonOf(await getClub(params[0])), wanted = inPeriod(query.get('period'), dates), player = Number(query.get('player')), disc = query.get('disc'), only = Number(query.get('id'));
       const inScope = only ? scored.filter((m) => m.id === only) : scored.filter((m) => wanted(m) && (!player || m.a.includes(player) || m.b.includes(player)));
-      const counts = { S: 0, D: 0, M: 0 };
+      const counts = { S: 0, D: 0, M: 0, I: 0 };
       for (const m of inScope) counts[m.disc]++;
       const list = disc ? inScope.filter((m) => m.disc === disc) : inScope;
       const [day, id] = (query.get('after') || '').split('.').map(Number);
@@ -710,7 +714,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const club = await getClub(params[0]);
       const author = (await getPlayer(body.me, club.id)) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
       const { row, updates } = await readMatch(club, body, session);
-      const [saved] = await batch([['INSERT INTO matches(disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,cotes,club_id,author,session,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      const [saved] = await batch([['INSERT INTO matches(disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,cotes,inter,club_id,author,session,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         ...row, club.id, author.name, session.token, Date.now()], ...updates]);
       return { id: Number(saved.lastInsertRowid) };
     }],
@@ -718,7 +722,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['PATCH', /^\/api\/clubs\/(\d+)\/matches\/(\d+)$/, 'member', async ({ params, body, session }) => {
       const old = await editable(params, session);
       const { row, updates } = await readMatch(await getClub(params[0]), body, session, old);
-      await batch([['UPDATE matches SET disc=?,a1=?,a2=?,b1=?,b2=?,sets=?,target=?,winner=?,prob_a=?,played_at=?,cotes=? WHERE id=?', ...row, old.id], ...updates]);
+      await batch([['UPDATE matches SET disc=?,a1=?,a2=?,b1=?,b2=?,sets=?,target=?,winner=?,prob_a=?,played_at=?,cotes=?,inter=? WHERE id=?', ...row, old.id], ...updates]);
       return { id: old.id };
     }],
 

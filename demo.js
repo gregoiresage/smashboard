@@ -17,15 +17,15 @@ const P = [
 ];
 for (const [i, p] of P.entries()) await exec('INSERT INTO players(id,club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,1,?,?,?,?,?,?,?)', i + 1, ...p, i % 3 ? 1 : 0, now - (i % 2) * 20 * 864e5);
 const M = [
-  [40, 'S', [4], [1], [[21, 18], [15, 21], [22, 20]]], [36, 'S', [2], [8], [[21, 16], [21, 14]]], [33, 'D', [1, 5], [2, 8], [[19, 21], [21, 17], [21, 19]]],
+  [40, 'S', [4], [1], [[21, 18], [15, 21], [22, 20]]], [36, 'S', [2], [8], [[21, 16], [21, 14]]], [33, 'I', [1, 5], [2, 8], [[19, 21], [21, 17], [21, 19]]],
   [30, 'M', [1, 2], [5, 8], [[17, 21], [21, 18], [21, 15]]], [26, 'S', [6], [7], [[21, 5], [21, 12]]], [21, 'S', [7], [3], [[18, 21], [21, 19], [23, 21]]],
   [17, 'S', [3], [4], [[12, 21], [16, 21]]], [14, 'M', [7, 6], [3, 4], [[21, 19], [21, 23], [21, 17]]], [12, 'D', [1, 5], [3, 7], [[21, 11], [21, 9]]],
   [9, 'S', [4], [8], [[21, 19], [21, 18]]], [7, 'S', [1], [6], [[21, 13], [21, 10]]], [5, 'D', [4, 6], [2, 8], [[14, 21], [21, 19], [16, 21]]],
   [3, 'M', [1, 4], [5, 2], [[21, 18], [22, 20]]], [2, 'S', [7], [6], [[21, 17], [21, 19]]], [1, 'S', [5], [2], [[16, 21], [21, 18], [21, 19]]],
 ];
 for (const [ago, disc, a, b, sets] of M) {
-  const c = (ids) => pairCote(ids.map((i) => P[i - 1][{ S: 2, D: 3, M: 4 }[disc]]));
-  await exec('INSERT INTO matches(club_id,disc,a1,a2,b1,b2,sets,target,winner,prob_a,author,session,played_at,created_at) VALUES(1,?,?,?,?,?,?,21,?,?,?,?,?,?)',
-    disc, a[0], a[1] ?? null, b[0], b[1] ?? null, JSON.stringify(sets), matchWinner(sets), winProbability(c(a), c(b)), P[a[0] - 1][0], 'demo', now - ago * 864e5, now);
+  const c = (ids) => pairCote(ids.map((i) => P[i - 1][{ S: 2, D: 3, M: 4, I: 3 }[disc]]));
+  await exec('INSERT INTO matches(club_id,disc,a1,a2,b1,b2,sets,target,winner,prob_a,author,session,played_at,created_at,inter) VALUES(1,?,?,?,?,?,?,21,?,?,?,?,?,?,?)',
+    disc === 'I' ? 'D' : disc, a[0], a[1] ?? null, b[0], b[1] ?? null, JSON.stringify(sets), matchWinner(sets), winProbability(c(a), c(b)), P[a[0] - 1][0], 'demo', now - ago * 864e5, now, disc === 'I' ? 1 : 0);
 }
 server.listen(3210, () => console.log(`Démo : http://localhost:3210/#/rejoindre/${DEMO_CODE}`));

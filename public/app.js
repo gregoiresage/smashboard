@@ -1,4 +1,4 @@
-import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, validSet } from '/scoring.js';
+import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, validSet, discOf, COTE_OF } from '/scoring.js';
 import { mascot, badgeIcon, discIcon, podiumIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 
@@ -6,8 +6,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const main = $('#main');
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const DISC = { S: 'Simple', D: 'Double', M: 'Mixte' };
-const COL = { S: 'cote_s', D: 'cote_d', M: 'cote_m' };
+const DISC = { S: 'Simple', D: 'Double', M: 'Mixte', I: 'Intergenre' };
 const fmtDate = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
 /** Les cotes officielles changent dans la nuit de mercredi à jeudi : une cote plus ancienne est à vérifier. */
@@ -222,7 +221,7 @@ const seg = (key, opts) => `<div class="seg ${key === 'disc' ? 'discs' : ''}" ro
 /** « Saison du 1er septembre 2026 au 30 juin 2027 », sous les boutons, quand ce filtre est choisi. */
 const seasonDay = (t, year = 'numeric') => new Date(t).toLocaleDateString('fr-FR', { timeZone: 'UTC', day: 'numeric', month: 'long', year }).replace(/^1 /, '1er ');
 const seasonNote = ({ season: s }) => (view.period !== 'season' ? '' : `<p class="small soft">${s.over ? `Saison terminée le ${seasonDay(s.last)}. Les matchs joués depuis sont hors saison : ils apparaissent avec les autres périodes.` : `Saison du ${seasonDay(s.from)} au ${seasonDay(s.last)}.`}</p>`);
-const filters = (c) => `<div class="row between">${seg('period', [['week', 'Cette semaine', 'Semaine'], ['month', 'Ce mois', 'Mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>${seasonNote(c)}`;
+const filters = (c) => `<div class="row between">${seg('period', [['week', 'Cette semaine', 'Semaine'], ['month', 'Ce mois', 'Mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte'], ['I', 'Intergenre']])}</div>${seasonNote(c)}`;
 
 function board({ c, me, body, reload }) {
   const ranked = c.players.filter((p) => p.active && p.stats.played).sort((a, b) => b.stats.points - a.stats.points || b.stats.won / b.stats.played - a.stats.won / a.stats.played);
@@ -302,8 +301,8 @@ async function matches(ctx) {
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await again(`[data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`); });
   onClick('#mine', async () => { onlyMine = !onlyMine; await again('#mine'); });
   const { total: n, counts } = await matchFeed(ctx, box, { ...view, ...(onlyMine && me && { player: me.id }) });
-  const all = counts.S + counts.D + counts.M, mine = onlyMine && me ? ' avec vous' : '';
-  const parts = [[counts.S, 'simple'], [counts.D, 'double'], [counts.M, 'mixte']].filter(([k]) => k).map(([k, w]) => plural(k, w));
+  const all = counts.S + counts.D + counts.M + counts.I, mine = onlyMine && me ? ' avec vous' : '';
+  const parts = [[counts.S, 'simple'], [counts.D, 'double'], [counts.M, 'mixte'], [counts.I, 'intergenre']].filter(([k]) => k).map(([k, w]) => plural(k, w));
   total.innerHTML = view.disc ? `<strong>${plural(n, 'match')} en ${DISC[view.disc].toLowerCase()}</strong>${mine} ${when}${all ? `, sur ${all}` : ''}` : `<strong>${plural(n, 'match')}</strong>${mine} ${when}${parts.length > 1 ? ` : ${parts.join(', ')}` : ''}`;
   if (!n) box.innerHTML = `<div class="card who">${mascot(3)}<div class="stack"><h2>Silence dans le gymnase</h2><p class="soft">Aucun match à afficher avec ces choix. Qui se lance ?</p></div></div>`;
 }
@@ -339,31 +338,38 @@ async function matchForm({ c, me, byId, body }, mid) {
   const found = /^\d+$/.test(mid) ? await oneMatch(c.id, mid) : null, old = found?.canEdit ? found : null;
   if (mid && !old) { body.innerHTML = '<p>Ce match n’est pas modifiable depuis cet appareil.</p>'; return; }
   if (!me) { body.innerHTML = `<p>Choisissez d’abord <a href="#/club/${c.id}">votre nom</a>.</p>`; return; }
-  let disc = old?.disc || 'S';
+  let pairs = old?.a.length === 2, disc = old?.disc || 'S', ready = true; // `ready` : assez de joueurs choisis pour connaître la discipline
+  const detect = () => {
+    const [a, b] = ['a', 'b'].map((s) => ids(s).map((i) => byId.get(i).gender));
+    ready = !pairs || (a.length === 2 && b.length === 2);
+    disc = !pairs ? 'S' : ready ? discOf(a, b) : 'D';
+    $('#kind').innerHTML = ready ? `${discIcon(disc)}<strong>${DISC[disc]}</strong>${disc === 'I' ? '<span class="small">Les deux paires n’ont pas la même composition.</span>' : ''}` : '<span class="small">Double, mixte ou intergenre ? Choisissez les quatre joueurs, le site trouve tout seul.</span>';
+  };
   const sel = { a1: old?.a[0] ?? me.id, a2: old?.a[1], b1: old?.b[0], b2: old?.b[1] };
   const options = (v) => `<option value="">Choisir</option>` + c.players.filter((p) => p.active || p.id === v).map((p) => `<option value="${p.id}" ${p.id === v ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const pick = (k, label) => `<label>${label}<select name="${k}" required>${options(sel[k])}</select></label>`;
   body.innerHTML = `<form class="card stack"><h2>${old ? 'Corriger le match' : 'Déclarer un match'}</h2>
-    <div class="seg discs" role="group" aria-label="Discipline">${Object.entries(DISC).map(([k, l]) => `<button type="button" data-d="${k}">${discIcon(k)}<span>${l}</span></button>`).join('')}</div>
+    <div class="seg sizes" role="group" aria-label="Nombre de joueurs">${[['', 'S', '1 contre 1'], ['2', 'D', '2 contre 2']].map(([k, d, l]) => `<button type="button" data-d="${k}">${discIcon(d)}<span>${l}</span></button>`).join('')}</div>
+    <p id="kind" aria-live="polite"></p>
     <div class="court"><div class="lines halves"><div id="A"></div><div id="B"></div></div><p class="odds" aria-live="polite"></p></div>
     <div id="cotes"></div>
     <div><h2>Score</h2><p class="soft small">2 sets gagnants de ${old?.target || 15} points.</p></div>
     <div class="sets">${[0, 1, 2].map((i) => `<div class="set" ${i === 2 ? 'id="set3" hidden' : ''}><span>${i + 1}${i ? 'e' : 'er'} set</span>${[0, 1].map((s) => `<input name="s${i}${s}" type="number" inputmode="numeric" min="0" max="30" aria-label="Set ${i + 1}, ${s ? 'camp de droite' : 'camp de gauche'}" value="${old?.sets[i]?.[s] ?? ''}" required ${i === 2 ? 'disabled' : ''}>`).join('<span>-</span>')}</div>`).join('')}</div>
     <label>Date<input name="played_at" type="date" required max="${today()}" value="${old ? new Date(old.played_at).toISOString().slice(0, 10) : today()}"></label>
     <p class="error" role="alert"></p><div class="row send"><button class="primary">${old ? 'Enregistrer la correction' : 'Enregistrer le match'}</button>${old ? '<button type="button" id="del" class="danger">Supprimer le match</button>' : ''}</div></form>`;
-  const ids = (s) => [sel[s + 1], disc === 'S' ? null : sel[s + 2]].filter(Boolean);
-  const typed = {}, key = (i) => disc + i; // cotes saisies ou confirmées pendant cette déclaration
+  const ids = (s) => [sel[s + 1], pairs ? sel[s + 2] : null].filter(Boolean);
+  const typed = {}, key = (i) => COTE_OF[disc] + i; // cotes saisies ou confirmées pendant cette déclaration
   // Joueurs reliés dont la cote date d'avant la dernière mise à jour : on la lit sur MyFFBaD.
   const reading = new Map(), failed = new Set();
   const read = (i) => {
-    const p = byId.get(i), at = 'at_' + disc.toLowerCase();
+    const p = byId.get(i), at = 'at_' + COTE_OF[disc];
     if (old || !p.linked || p[at] >= lastUpdate() || reading.has(i) || failed.has(i)) return;
     reading.set(i, api('POST', `/clubs/${c.id}/ffbad/refresh/${i}`).then((r) => { Object.assign(p, { cote_s: r.cote_s, cote_d: r.cote_d, cote_m: r.cote_m, at_s: r.at, at_d: r.at, at_m: r.at, read: true }); }, () => {})
       .finally(() => { failed.add(i); reading.delete(i); if ($('#cotes')) { cotes(); odds(); } }));
   };
-  const coteOf = (i) => Number(typed[key(i)]) || byId.get(i)[COL[disc]];
+  const coteOf = (i) => Number(typed[key(i)]) || byId.get(i)['cote_' + COTE_OF[disc]];
   const cotes = () => {
-    const at = 'at_' + disc.toLowerCase();
+    const at = 'at_' + COTE_OF[disc];
     const list = [...ids('a'), ...ids('b')].filter((i, n, all) => all.indexOf(i) === n);
     list.forEach(read);
     const row = (i) => {
@@ -371,7 +377,7 @@ async function matchForm({ c, me, byId, body }, mid) {
       return `<li>${mascot(i)}<span><strong>${esc(p.name)}</strong><br><span class="small ${late ? 'late' : 'soft'}">${busy ? 'Lecture sur MyFFBaD…' : late ? (never ? (edit ? 'Cote à indiquer' : 'Cote inconnue : le créateur du club doit l’indiquer') : `${edit ? 'À vérifier, date du' : 'Cote du'} ${fmtDate(p[at])}`) : old ? 'Cote actuelle' : p.read ? 'Lue sur MyFFBaD' : 'À jour'}</span>${p.active ? `<br><a class="small" href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : ''}</span>
         ${edit ? `<span class="edit"><input type="number" inputmode="numeric" min="400" max="4000" data-c="${i}" aria-label="Cote de ${esc(p.name)}" required ${busy ? 'disabled' : ''} value="${never ? '' : coteOf(i)}">${late && !never ? `<button type="button" data-ok="${i}">Toujours bonne</button>` : ''}</span>` : `<b class="cote">${busy || never ? '?' : coteOf(i)}</b>`}</li>`;
     };
-    $('#cotes').innerHTML = !list.length ? '' : `<div class="stack"><div><h2>Cotes en ${DISC[disc].toLowerCase()}</h2><p class="soft small">${!c.admin ? 'Lues sur MyFFBaD pour les joueurs reliés. Seul le créateur du club peut les modifier.' : old ? 'Changez une cote seulement si elle était fausse : les points du match seront recalculés.' : 'Lues sur MyFFBaD pour les joueurs reliés, à vérifier pour les autres.'}</p></div><ul class="list cotes">${list.map(row).join('')}</ul></div>`;
+    $('#cotes').innerHTML = !list.length || !ready ? '' : `<div class="stack"><div><h2>Cotes en ${DISC[disc === 'I' ? 'D' : disc].toLowerCase()}</h2><p class="soft small">${disc === 'I' ? 'La FFBaD n’a pas de cote intergenre : on prend celle de double. ' : ''}${!c.admin ? 'Lues sur MyFFBaD pour les joueurs reliés. Seul le créateur du club peut les modifier.' : old ? 'Changez une cote seulement si elle était fausse : les points du match seront recalculés.' : 'Lues sur MyFFBaD pour les joueurs reliés, à vérifier pour les autres.'}</p></div><ul class="list cotes">${list.map(row).join('')}</ul></div>`;
     $$('[data-c]').forEach((x) => {
       x.addEventListener('input', () => { typed[key(x.dataset.c)] = x.value || undefined; if (x.checkValidity()) odds(); });
       x.addEventListener('change', () => { if (x.checkValidity()) setTimeout(cotes); });
@@ -379,8 +385,8 @@ async function matchForm({ c, me, byId, body }, mid) {
     $$('[data-ok]').forEach((b) => b.addEventListener('click', () => { typed[key(b.dataset.ok)] = coteOf(Number(b.dataset.ok)); cotes(); }));
   };
   const odds = () => {
-    const unknown = [...ids('a'), ...ids('b')].some((i) => !byId.get(i)['at_' + disc.toLowerCase()] && typed[key(i)] == null);
-    const [a, b] = ['a', 'b'].map((s) => ids(s).map(coteOf)), n = disc === 'S' ? 1 : 2;
+    const unknown = [...ids('a'), ...ids('b')].some((i) => !byId.get(i)['at_' + COTE_OF[disc]] && typed[key(i)] == null);
+    const [a, b] = ['a', 'b'].map((s) => ids(s).map(coteOf)), n = pairs ? 2 : 1;
     for (const s of ['a', 'b']) $(`#${s.toUpperCase()} .faces`).innerHTML = ids(s).map((i) => mascot(i)).join('');
     if (a.length < n || b.length < n) { $('.odds').textContent = 'Qui s’y colle ? Choisissez les joueurs pour voir les pronostics.'; return; }
     if (unknown) { $('.odds').textContent = reading.size ? 'Les bookmakers consultent MyFFBaD…' : c.admin ? 'Indiquez les cotes manquantes pour voir les pronostics.' : 'Pas de pronostic : il manque une cote.'; return; }
@@ -390,12 +396,12 @@ async function matchForm({ c, me, byId, body }, mid) {
       <span>Gauche : ${Math.round(p * 100)} %, +${winPoints(p)} si victoire</span><span>Droite : ${Math.round((1 - p) * 100)} %, +${winPoints(1 - p)} si victoire</span>`;
   };
   const draw = () => {
-    for (const s of ['a', 'b']) $('#' + s.toUpperCase()).innerHTML = '<div class="faces"></div>' + pick(s + '1', disc === 'S' ? 'Joueur' : 'Joueur 1') + (disc === 'S' ? '' : pick(s + '2', 'Joueur 2'));
-    $$('[data-d]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.d === disc));
-    $$('.halves select').forEach((x) => x.addEventListener('change', () => { sel[x.name] = Number(x.value) || undefined; cotes(); odds(); }));
-    cotes(); odds();
+    for (const s of ['a', 'b']) $('#' + s.toUpperCase()).innerHTML = '<div class="faces"></div>' + pick(s + '1', pairs ? 'Joueur 1' : 'Joueur') + (pairs ? pick(s + '2', 'Joueur 2') : '');
+    $$('[data-d]').forEach((b) => b.setAttribute('aria-pressed', !!b.dataset.d === pairs));
+    $$('.halves select').forEach((x) => x.addEventListener('change', () => { sel[x.name] = Number(x.value) || undefined; detect(); cotes(); odds(); }));
+    detect(); cotes(); odds();
   };
-  $$('[data-d]').forEach((b) => b.addEventListener('click', () => { disc = b.dataset.d; draw(); }));
+  $$('[data-d]').forEach((b) => b.addEventListener('click', () => { pairs = !!b.dataset.d; draw(); }));
   draw();
   // Le 3e set n'apparaît que si chaque camp a gagné un des deux premiers. Caché, il garde sa saisie mais n'est pas envoyé.
   const third = $('#set3', body);
@@ -409,7 +415,7 @@ async function matchForm({ c, me, byId, body }, mid) {
   onSubmit($('form', body), async (f) => {
     const sets = (third.hidden ? [0, 1] : [0, 1, 2]).map((i) => [0, 1].map((s) => (f[`s${i}${s}`] === '' ? null : Number(f[`s${i}${s}`]))));
     if (reading.size) { await Promise.all(reading.values()); if (!$('form', body).reportValidity()) return; }
-    const saved = await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me.id, disc, a: ids('a'), b: ids('b'), sets, played_at: f.played_at,
+    const saved = await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me.id, a: ids('a'), b: ids('b'), sets, played_at: f.played_at,
       cotes: Object.fromEntries([...ids('a'), ...ids('b')].filter((i) => typed[key(i)] != null).map((i) => [i, typed[key(i)]])) });
     location.hash = `#/club/${c.id}/matchs`;
     if (old) toast('Match corrigé.'); else await celebrate(c, saved.id, me.id);
@@ -535,7 +541,7 @@ function points() {
     <section class="card stack"><h2>Si vous perdez : ${lossPoints(false)} ou ${lossPoints(true)} points</h2><p>${lossPoints(false)} points pour avoir joué, ${lossPoints(true)} si vous avez pris un set. On ne perd jamais de points.</p></section>
     <form class="card stack" id="sim"><h2>Faites le test</h2><div class="grid2"><label>Ma cote<input name="a" type="number" inputmode="numeric" min="400" max="4000" value="1000" required></label><label>Cote de l’adversaire<input name="b" type="number" inputmode="numeric" min="400" max="4000" value="1200" required></label></div>
       <div class="court"><p class="odds" aria-live="polite"></p></div></form>
-    <section class="card stack"><h2>En double et en mixte</h2><p>La cote d’une paire est la moyenne des deux joueurs, dans la discipline jouée. Chaque joueur de la paire reçoit tous les points, ils ne sont pas partagés.</p></section>
+    <section class="card stack"><h2>À 2 contre 2</h2><p>Le site trouve la discipline d’après les joueurs :</p><ul><li><strong>Double</strong> : deux paires d’hommes, ou deux paires de femmes.</li><li><strong>Mixte</strong> : une femme et un homme de chaque côté.</li><li><strong>Intergenre</strong> : tout le reste, par exemple deux hommes contre deux femmes, ou contre une femme et un homme.</li></ul><p>La cote d’une paire est la moyenne des deux joueurs, dans la discipline jouée. La FFBaD n’a pas de cote intergenre : on prend celle de double. Comme elle classe les femmes et les hommes séparément, les pronostics y sont plus approximatifs.</p><p>Chaque joueur de la paire reçoit tous les points, ils ne sont pas partagés.</p></section>
     <section class="card stack"><h2>Toujours les mêmes ?</h2><p>À partir du 3e match entre les mêmes joueurs, dans la même discipline et en moins de 7 jours, les points sont divisés par deux, pour les gagnants comme pour les perdants. Variez les adversaires !</p></section>
     <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même.</p><p>La saison va du 1er septembre au 30 juin, sauf si le créateur du club a choisi d’autres dates. Les matchs joués entre deux saisons rapportent aussi des points et des badges, mais ils ne comptent ni dans le classement « Saison » ni pour les titres.</p><p>Votre titre, lui, suit tous vos points de la saison, simple, double et mixte réunis. Il repart de zéro à chaque nouvelle saison. Pour devenir une légende, il faut jouer souvent toute la saison, et réussir quelques exploits.</p>
       <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min.toLocaleString('fr-FR')} points</td></tr>`).join('')}</tbody></table></section>

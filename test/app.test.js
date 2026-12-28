@@ -23,6 +23,14 @@ test('périodes à l’heure de Paris', () => {
   assert.equal(periodStart('all'), 0);
 });
 
+test('discipline déduite des joueurs', () => {
+  const d = (a, b) => r.discOf([...a], [...b]);
+  assert.deepEqual([d('H', 'H'), d('F', 'H')], ['S', 'S']);
+  assert.deepEqual([d('HH', 'HH'), d('FF', 'FF')], ['D', 'D']);
+  assert.deepEqual([d('HF', 'FH'), d('FH', 'FH')], ['M', 'M']);
+  assert.deepEqual([d('HH', 'HF'), d('FH', 'FF'), d('HH', 'FF')], ['I', 'I', 'I']);
+});
+
 test('podium de saison', () => {
   const m = (a, b, ptsA, ptsB) => ({ a, b, ptsA, ptsB });
   const places = (ms) => Object.fromEntries(r.podium(ms).map((x) => [x.id, x.place]));
@@ -199,6 +207,27 @@ test('parcours complet', async (t) => {
   assert.equal((await feed(bob)).matches[0].winner, 'B');
   assert.equal((await ana('POST', `/clubs/${id}/matches`, { ...match, disc: 'M', a: [lea, anaId], b: [anaId, lea] })).status, 400);
 
+  // discipline trouvée par le serveur, même si l'appareil en annonce une autre
+  await db.execute(`INSERT INTO players(id,club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES ${[[901, 'F'], [902, 'F'], [903, 'H'], [904, 'H'], [905, 'H']].map(([p, g]) => `(${p},${id},'T${p}','${g}',900,${p === 903 ? 1200 : 1000},500,1,5)`)}`);
+  const kindOf = async (a, b, who = owner) => {
+    const { id: made, status } = await who('POST', `/clubs/${id}/matches`, { ...match, disc: 'S', a, b });
+    if (!made) return status;
+    const [m] = (await feed(bob, `id=${made}`)).matches;
+    return { made, disc: m.disc, prob: m.prob_a };
+  };
+  const inter = await kindOf([903, 904], [901, 902]);
+  assert.deepEqual([inter.disc, inter.prob], ['I', r.winProbability(1100, 1000)], 'cote de double');
+  assert.deepEqual([(await feed(bob, 'period=all&disc=I')).total, (await feed(bob)).counts.I], [1, 1]);
+  assert.ok((await bob('GET', `/clubs/${id}?period=all&disc=I`)).players.find((p) => p.id === 903).stats.points > 0);
+  const others = [await kindOf([903, 901], [904, 902]), await kindOf([903, 901], [904, 905]), await kindOf([903], [901])];
+  assert.deepEqual(others.map((x) => x.disc), ['M', 'I', 'S']);
+  assert.equal((await owner('PATCH', `/clubs/${id}/matches/${inter.made}`, { ...match, a: [903, 901], b: [902, 904] })).status, 200);
+  assert.equal((await feed(bob, `id=${inter.made}`)).matches[0].disc, 'M', 'corrigé : discipline recalculée');
+  assert.equal(await kindOf([903, 904], [901]), 400);
+  assert.equal(await kindOf([903], [901, 902]), 400);
+  for (const x of [inter, ...others]) assert.equal((await owner('DELETE', `/clubs/${id}/matches/${x.made}`)).status, 200);
+  await db.execute('DELETE FROM players WHERE id>900');
+
   // cotes vérifiées pendant la déclaration
   const before = (await bob('GET', `/clubs/${id}`)).players;
   assert.equal((await bob('POST', `/clubs/${id}/matches`, { ...match, cotes: { [lea]: 1500 } })).status, 403, 'cote : créateur seulement');
@@ -341,6 +370,20 @@ test('une base existante reçoit les nouvelles colonnes sans perdre ses joueurs'
   }
 });
 
+test('anciens doubles entre paires différentes : classés intergenre, points inchangés', async () => {
+  const client = createClient({ url: ':memory:' });
+  await createApp({ client });
+  await client.executeMultiple(`ALTER TABLE matches DROP COLUMN inter;
+    INSERT INTO clubs(id,name,city,postcode,key,code,admin_pass,created_at) VALUES(1,'C','V','1','k','c','p',0);
+    INSERT INTO players(id,club_id,name,gender,cote_s,cote_d,cote_m,cote_at) VALUES(1,1,'a','H',1,1,1,1),(2,1,'b','H',1,1,1,1),(3,1,'c','F',1,1,1,1),(4,1,'d','F',1,1,1,1),(5,1,'e','H',1,1,1,1),(6,1,'f','H',1,1,1,1);
+    INSERT INTO matches(id,club_id,disc,a1,a2,b1,b2,sets,target,winner,prob_a,author,session,played_at,created_at) VALUES
+      (1,1,'D',1,2,3,4,'[]',15,'A',0.3,'a','s',0,0),(2,1,'D',1,2,5,6,'[]',15,'A',0.3,'a','s',0,0),(3,1,'S',1,NULL,3,NULL,'[]',15,'A',0.3,'a','s',0,0),(4,1,'M',1,3,4,2,'[]',15,'A',0.3,'a','s',0,0),(5,1,'D',1,3,5,6,'[]',15,'A',0.3,'a','s',0,0);`);
+  for (let i = 0; i < 2; i++) {
+    await createApp({ client });
+    assert.deepEqual((await client.execute('SELECT disc,inter,prob_a FROM matches ORDER BY id')).rows.map((x) => [x.disc, x.inter, x.prob_a]), [['D', 1, 0.3], ['D', 0, 0.3], ['S', 0, 0.3], ['M', 0, 0.3], ['D', 1, 0.3]]);
+  }
+});
+
 test('lecture du format MyFFBaD', () => {
   assert.deepEqual(['MBad', 'Pou2', 'Ben1', 'Min1', 'Cad2', 'Jun1', 'Sen', 'Vet3', ''].map(minorOf), ['yes', 'yes', 'yes', 'yes', 'yes', 'maybe', null, null, null]);
   assert.deepEqual(readArray('x"results":[{"a":"]\\"["},{"b":[1]}],"y":1', 'results'), [{ a: ']"[' }, { b: [1] }]);
@@ -394,6 +437,7 @@ test('badges', () => {
   assert.ok(!has([play({ sets: [[21, 19], [15, 1]] })], 'bout'));
   assert.deepEqual([has([play({ sets: [[15, 0], [15, 9]] })], 'roue'), has([play({ sets: [[15, 1], [15, 9]] })], 'roue')], [true, false]);
   const lift = (d) => [play({ disc: 'D', a: [4, 1], b: [2, 3], cotes: { s: [1, 1, 1, 1], d: d, m: [1, 1, 1, 1] } })];
+  assert.ok(!has([at(0), at(0, { disc: 'D', a: [1, 4], b: [2, 3] }), at(0, { disc: 'I', a: [1, 4], b: [2, 3] })], 'triathlon'), 'l’intergenre ne remplace pas le mixte');
   assert.deepEqual([has(lift([900, 1200, 1, 1]), 'ascenseur'), has(lift([900, 1200, 1, 1]), 'ascenseur', 4), has(lift([901, 1200, 1, 1]), 'ascenseur'), has([play({ disc: 'D', a: [1, 4], b: [2, 3] })], 'ascenseur')], [true, false, false, false]);
   assert.deepEqual([has(times(5, () => lose()), 'coeur'), has(times(6, () => lose()), 'coeur')], [false, true]);
   assert.equal(new Set(r.BADGES.map((b) => b.id)).size, 28);
