@@ -667,6 +667,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
     '/scoring.js': ['../scoring.js', 'text/javascript'],
     '/art.js': ['art.js', 'text/javascript'], '/fredoka.woff2': ['fredoka.woff2', 'font/woff2'],
+    '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/icon-180.png': ['icon-180.png', 'image/png'],
   };
 
   // Render passe par Cloudflare, qui impose cf-connecting-ip ; x-forwarded-for peut être falsifié par le visiteur.
