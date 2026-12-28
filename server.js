@@ -7,13 +7,14 @@ import { createClient } from '@libsql/client';
 import * as rules from './scoring.js';
 import * as publicClubs from './clubs-api.js';
 import * as myffbad from './ffbad.js';
+import { minorOf } from './ffbad.js';
 
 const scrypt = promisify(scryptCb);
 const DAY = 864e5;
 
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS clubs(id INTEGER PRIMARY KEY, siren TEXT UNIQUE, name TEXT NOT NULL, city TEXT NOT NULL, postcode TEXT NOT NULL, key TEXT NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE, admin_pass TEXT NOT NULL, created_at INTEGER NOT NULL, ffbad_code TEXT, roster_at INTEGER);
-CREATE TABLE IF NOT EXISTS roster(club_id INTEGER NOT NULL REFERENCES clubs(id), ffbad_id TEXT NOT NULL, licence TEXT NOT NULL, name TEXT NOT NULL, gender TEXT NOT NULL, series TEXT NOT NULL, PRIMARY KEY(club_id,ffbad_id));
+CREATE TABLE IF NOT EXISTS clubs(id INTEGER PRIMARY KEY, siren TEXT UNIQUE, name TEXT NOT NULL, city TEXT NOT NULL, postcode TEXT NOT NULL, key TEXT NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE, admin_pass TEXT NOT NULL, created_at INTEGER NOT NULL, ffbad_code TEXT, ffbad_num TEXT, roster_at INTEGER);
+CREATE TABLE IF NOT EXISTS roster(club_id INTEGER NOT NULL REFERENCES clubs(id), ffbad_id TEXT NOT NULL, licence TEXT NOT NULL, name TEXT NOT NULL, gender TEXT NOT NULL, series TEXT NOT NULL, category TEXT, PRIMARY KEY(club_id,ffbad_id));
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), admin INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS players(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, gender TEXT NOT NULL CHECK(gender IN ('F','H')), licence TEXT, cote_s INTEGER NOT NULL, cote_d INTEGER NOT NULL, cote_m INTEGER NOT NULL, verified INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, cote_at INTEGER NOT NULL, at_s INTEGER, at_d INTEGER, at_m INTEGER, ffbad_id TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -81,7 +82,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const db = client || createClient({ url, authToken });
   await db.executeMultiple(SCHEMA);
   // Bases plus anciennes : on ajoute les colonnes manquantes, sans toucher aux données.
-  for (const [table, col, type] of [['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['players', 'ffbad_id', 'TEXT'], ['clubs', 'ffbad_code', 'TEXT'], ['clubs', 'roster_at', 'INTEGER']]) {
+  for (const [table, col, type] of [['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['players', 'ffbad_id', 'TEXT'], ['clubs', 'ffbad_code', 'TEXT'], ['clubs', 'ffbad_num', 'TEXT'], ['clubs', 'roster_at', 'INTEGER'], ['roster', 'category', 'TEXT']]) {
     const have = (await db.execute(`PRAGMA table_info(${table})`)).rows.map((r) => r.name);
     if (!have.includes(col)) await db.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
   }
@@ -131,8 +132,8 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       if ((await getClub(clubId))?.ffbad_code !== code) return; // code changé ou club supprimé entre-temps
       await batch([
         ['DELETE FROM roster WHERE club_id=?', clubId],
-        ...list.map((p) => ['INSERT INTO roster(club_id,ffbad_id,licence,name,gender,series) VALUES(?,?,?,?,?,?)', clubId, p.ffbad_id, p.licence, p.name, p.gender, JSON.stringify(p.series)]),
-        ['UPDATE clubs SET roster_at=? WHERE id=?', Date.now(), clubId],
+        ...list.map((p) => ['INSERT INTO roster(club_id,ffbad_id,licence,name,gender,series,category) VALUES(?,?,?,?,?,?,?)', clubId, p.ffbad_id, p.licence, p.name, p.gender, JSON.stringify(p.series), p.category || '']),
+        ['UPDATE clubs SET roster_at=?,ffbad_num=COALESCE(?,ffbad_num) WHERE id=?', Date.now(), list[0].club_id ?? null, clubId],
       ]);
     })().finally(() => syncing.delete(key)));
     return syncing.get(key);
@@ -142,8 +143,11 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     let club = await getClub(id);
     if (!club.ffbad_code) fail(400, 'Le créateur doit d’abord enregistrer le code FFBaD du club.');
     if (!club.roster_at) { await syncRoster(Number(id), club.ffbad_code).catch(offline); club = await getClub(id); }
-    const list = await all('SELECT ffbad_id,licence,name,gender,series FROM roster WHERE club_id=?', id);
-    return { at: club.roster_at, list: list.sort((a, b) => a.name.localeCompare(b.name, 'fr')) };
+    const read = () => all('SELECT ffbad_id,licence,name,gender,series,category FROM roster WHERE club_id=?', id);
+    let list = await read();
+    // liste enregistrée avant l'ajout des catégories d'âge : relue une fois
+    if (list.some((p) => p.category == null)) { await preload(id); [club, list] = await Promise.all([getClub(id), read()]); }
+    return { at: club.roster_at, num: club.ffbad_num, list: list.sort((a, b) => a.name.localeCompare(b.name, 'fr')) };
   }
 
   const nameTaken = (clubId, name) => one('SELECT 1 FROM players WHERE club_id=? AND active=1 AND lower(name)=lower(?)', clubId, name);
@@ -289,7 +293,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       let r;
       try {
         r = await batch([
-          ['INSERT INTO clubs(siren,name,city,postcode,key,code,admin_pass,created_at,ffbad_code) VALUES(?,?,?,?,?,?,?,?,?)', info.siren, info.name, info.city, info.postcode, key, code, pass, Date.now(), ffbadCode],
+          ['INSERT INTO clubs(siren,name,city,postcode,key,code,admin_pass,created_at,ffbad_code,ffbad_num) VALUES(?,?,?,?,?,?,?,?,?,?)', info.siren, info.name, info.city, info.postcode, key, code, pass, Date.now(), ffbadCode, info.ffbad_id ?? null],
           [sql.replace('VALUES(?', 'VALUES((SELECT id FROM clubs WHERE code=?)'), code, ...args],
         ]);
       } catch (e) {
@@ -324,7 +328,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const code = ffbadCodeOf(body.ffbad_code);
       if (code && await one('SELECT 1 FROM clubs WHERE ffbad_code=? AND id<>?', code, params[0])) fail(409, 'Un autre club utilise déjà ce code.');
       if (code !== (await getClub(params[0])).ffbad_code) {
-        await batch([['DELETE FROM roster WHERE club_id=?', params[0]], ['UPDATE clubs SET ffbad_code=?,roster_at=NULL WHERE id=?', code, params[0]]]);
+        await batch([['DELETE FROM roster WHERE club_id=?', params[0]], ['UPDATE clubs SET ffbad_code=?,ffbad_num=NULL,roster_at=NULL WHERE id=?', code, params[0]]]);
         if (code) preload(params[0]);
       }
       return {};
@@ -377,19 +381,21 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         count: (await one('SELECT COUNT(*) n FROM players WHERE club_id=? AND active=1', club.id)).n,
       };
       if (!session) return base; // les noms et résultats restent dans le club
-      const [matches, players, messages] = await Promise.all([
+      const [matches, players, messages, ages] = await Promise.all([
         all('SELECT * FROM matches WHERE club_id=?', club.id),
         all('SELECT * FROM players WHERE club_id=? ORDER BY name COLLATE NOCASE', club.id),
         session.admin ? all('SELECT id,name,contact,body,created_at FROM messages WHERE club_id=? ORDER BY id DESC', club.id) : [],
+        all('SELECT licence,category FROM roster WHERE club_id=?', club.id),
       ]);
+      const age = new Map(ages.map((r) => [r.licence, minorOf(r.category)]));
       const scored = rules.scoreMatches(matches.map(shapeMatch));
       const disc = query.get('disc'), from = periodStart(query.get('period'));
       const shown = scored.filter((m) => m.played_at >= from && (!disc || m.disc === disc));
       return {
-        ...base, code: club.code, ffbad_code: club.ffbad_code,
+        ...base, code: club.code, ffbad_code: club.ffbad_code, ffbad_num: club.ffbad_num,
         players: players.map((p) => ({
           id: p.id, name: p.name, gender: p.gender, cote_s: p.cote_s, cote_d: p.cote_d, cote_m: p.cote_m,
-          verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, active: !!p.active,
+          verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
           stats: rules.playerStats(p.id, shown), badges: rules.playerStats(p.id, scored).badges,
         })),
         matches: scored.slice(-200).reverse().map(({ session: by, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token })),
@@ -401,27 +407,6 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const name = str(body.name, 'Nom', 60, 2);
       if (await nameTaken(params[0], name)) fail(409, 'Ce nom est déjà dans la liste.');
       return { id: await run(...addPlayer(params[0], name, profile(body), await freeLicence(params[0], body.licence), false)) };
-    }],
-
-    ['POST', /^\/api\/clubs\/(\d+)\/import$/, 'admin', async ({ params, body }) => {
-      const clubId = params[0], list = Array.isArray(body.players) ? body.players : [];
-      if (!list.length || list.length > 1000) fail(400, 'La liste doit contenir de 1 à 1000 joueurs.');
-      const known = await all('SELECT id,name,licence FROM players WHERE club_id=? AND active=1', clubId);
-      const lower = (n) => n.toLowerCase();
-      list.forEach((raw, i) => {
-        try {
-          const name = str(raw?.name, 'Nom', 60, 2), p = profile(raw);
-          const licence = licenceOf(raw.licence);
-          const same = (licence && known.find((k) => k.licence === licence))
-            || known.find((k) => lower(k.name) === lower(name) && (!k.licence || !licence));
-          if (same) { same.p = p; same.licence ||= licence; } else known.push({ name, licence, p });
-        } catch (e) { if (e.status) e.message = `Ligne ${i + 1} : ${e.message}`; throw e; }
-      });
-      const changed = known.filter((k) => k.p), added = changed.filter((k) => !k.id).length;
-      await batch(changed.map(({ id, name, licence, p }) => (id
-        ? ['UPDATE players SET gender=?,licence=?,cote_s=?,cote_d=?,cote_m=?,verified=1,cote_at=?,at_s=NULL,at_d=NULL,at_m=NULL WHERE id=?', p.gender, licence, p.s, p.d, p.m, Date.now(), id]
-        : addPlayer(clubId, name, p, licence, true))));
-      return { added, updated: changed.length - added };
     }],
 
     // --- MyFFBaD ---
@@ -458,9 +443,9 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
 
     // Liste du club, sans les licences : elles restent côté serveur.
     ['GET', /^\/api\/clubs\/(\d+)\/ffbad\/roster$/, 'member', async ({ params }) => {
-      const { at, list } = await roster(params[0]);
+      const { at, num, list } = await roster(params[0]);
       const have = new Set((await all('SELECT licence FROM players WHERE club_id=? AND active=1 AND licence IS NOT NULL', params[0])).map((p) => p.licence));
-      return { at, players: list.map(({ ffbad_id, licence, name, series }) => ({ ffbad_id, name, series: JSON.parse(series), known: have.has(licence) })) };
+      return { at, num, players: list.map(({ ffbad_id, licence, name, series, category }) => ({ ffbad_id, name, series: JSON.parse(series), minor: minorOf(category), known: have.has(licence) })) };
     }],
 
     ['POST', /^\/api\/clubs\/(\d+)\/ffbad\/sync$/, 'admin', async ({ params }) => {

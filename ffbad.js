@@ -59,7 +59,9 @@ export async function searchClubs(text) {
   return (await search('club', text)).results.filter((c) => String(c.Level) === '4' && c.Acronym).map(toClub);
 }
 
-export const toPlayer = (p) => ({ ffbad_id: String(p.PersonId), licence: p.PersonLicence, name: p.PersonName, gender: String(p.PersonSex) === '2' ? 'F' : 'H', club: p.ClubAcronym || null, series: [p.SimpleSubLevel, p.DoubleSubLevel, p.MixteSubLevel] });
+export const toPlayer = (p) => ({ ffbad_id: String(p.PersonId), licence: p.PersonLicence, name: p.PersonName, gender: String(p.PersonSex) === '2' ? 'F' : 'H', club: p.ClubAcronym || null, club_id: p.ClubId ? String(p.ClubId) : null, category: p.CategoryAcronym || '', series: [p.SimpleSubLevel, p.DoubleSubLevel, p.MixteSubLevel] });
+/** 'yes' : mineur (minibad à cadet) ; 'maybe' : junior, moins de 19 ans donc parfois 18 ; null sinon. */
+export const minorOf = (category) => (/^(mbad|mini|pou|ben|min|cad)/i.test(category || '') ? 'yes' : /^jun/i.test(category || '') ? 'maybe' : null);
 const visible = (p) => String(p.RGPDFlag) === '1' && String(p.LinkableFlag) === '1' && p.PersonLicence;
 export async function searchPlayers(text) {
   return (await search('joueur', text)).results.filter(visible).map(toPlayer);

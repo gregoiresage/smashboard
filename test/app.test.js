@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@libsql/client';
 import { createApp } from '../server.js';
-import { readArray, toRanking } from '../ffbad.js';
+import { minorOf, readArray, toRanking } from '../ffbad.js';
 import * as r from '../scoring.js';
 
 test('probabilité et points', () => {
@@ -30,7 +30,7 @@ test('parcours complet', async (t) => {
   const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, name: 'BAD TEST', city: 'BREST', postcode: '29200' }) };
   let ffbadDown = true;
   const ffbad = { searchClubs: async () => { if (ffbadDown) throw new Error('en panne (voulu)'); return [{ ffbad_id: '9', ffbad_code: 'TST29', name: 'CLUB FFBAD', city: 'QUIMPER', postcode: '29000' }]; } };
-  const people = [{ ffbad_id: '70', licence: '07000070', name: 'Zoé TEST', gender: 'F', club: 'TST29', series: ['D9', null, null] }, { ffbad_id: '71', licence: '07000071', name: 'Luc TEST', gender: 'H', club: 'TST29', series: ['D9', 'D9', 'D9'] }];
+  const people = [{ ffbad_id: '70', licence: '07000070', name: 'Zoé TEST', gender: 'F', club: 'TST29', club_id: '9', category: 'Cad1', series: ['D9', null, null] }, { ffbad_id: '71', licence: '07000071', name: 'Luc TEST', gender: 'H', club: 'TST29', club_id: '9', category: 'Jun2', series: ['D9', 'D9', 'D9'] }];
   let official = { date: new Date().toISOString().slice(0, 10), s: 1000, d: null, m: 900 };
   ffbad.searchPlayers = async (q) => people.filter((p) => p.licence === q || p.name.includes(q));
   ffbad.clubPlayers = async () => people;
@@ -93,6 +93,11 @@ test('parcours complet', async (t) => {
   assert.deepEqual([sheet.name, sheet.cote_s, sheet.cote_d, sheet.cote_m, sheet.linked, sheet.licence], ['Zoé TEST', 1000, 900, 900, true, undefined]);
   assert.deepEqual((await yann('GET', at + '/ffbad/roster')).players.map((p) => p.known), [false, false, true]);
   assert.equal((await yann('POST', at + '/ffbad/import', { ids: ['70', '71', '99'] })).added, 1);
+  assert.deepEqual((await yann('GET', at + '/ffbad/roster')).players.map((p) => p.minor), [null, 'maybe', 'yes']);
+  assert.equal((await yann('GET', at)).players.find((p) => p.id === zoe.id).minor, 'yes');
+  assert.equal((await yann('GET', at)).ffbad_num, '9', 'numéro lu avec la liste');
+  await db.execute('UPDATE roster SET category=NULL');
+  assert.equal((await yann('GET', at + '/ffbad/roster')).players[2].minor, 'yes', 'ancienne liste relue');
   const luc = (await yann('GET', at)).players.find((p) => p.name === 'Luc TEST');
   assert.equal(luc.at_s, 0, 'cotes pas encore lues');
   const game = { me: q2.player_id, disc: 'S', a: [q2.player_id], b: [luc.id], sets: [[21, 1], [21, 1]], played_at: new Date().toISOString().slice(0, 10) };
@@ -109,10 +114,9 @@ test('parcours complet', async (t) => {
   assert.equal((await ana('POST', '/join', { code: code.slice(0, 4).toLowerCase() + '-' + code.slice(4) })).id, id);
   await bob('POST', '/join', { code });
   const anaId = (await ana('POST', `/clubs/${id}/players`, { name: 'Ana', gender: 'F', cote_s: 1400 })).id;
-  assert.equal((await ana('POST', `/clubs/${id}/import`, { players: [] })).status, 403);
-  assert.equal((await owner('POST', `/clubs/${id}/import`, { players: [{ name: 'Zed', gender: 'H' }, { name: 'X', gender: 'H' }] })).status, 400);
-  assert.ok(!(await owner('GET', `/clubs/${id}`)).players.some((p) => p.name === 'Zed'), 'import : tout ou rien');
-  assert.deepEqual((await owner('POST', `/clubs/${id}/import`, { players: [{ name: 'ana', gender: 'F', cote_s: 1500 }, { name: 'Max', gender: 'H' }] })), { status: 200, added: 1, updated: 1 });
+  assert.equal((await owner('POST', `/clubs/${id}/import`, { players: [] })).status, 404, 'import CSV retiré');
+  assert.equal((await owner('PATCH', `/clubs/${id}/players/${anaId}`, { gender: 'F', cote_s: 1500 })).status, 200);
+  assert.equal((await owner('POST', `/clubs/${id}/players`, { name: 'Max', gender: 'H' })).status, 200);
 
   const max = (await ana('GET', `/clubs/${id}`)).players;
   assert.equal(max.find((p) => p.name === 'ana' || p.name === 'Ana').cote_d, 1500, 'cote vide : la plus basse connue');
@@ -196,6 +200,7 @@ test('une base existante reçoit les nouvelles colonnes sans perdre ses joueurs'
 });
 
 test('lecture du format MyFFBaD', () => {
+  assert.deepEqual(['MBad', 'Pou2', 'Ben1', 'Min1', 'Cad2', 'Jun1', 'Sen', 'Vet3', ''].map(minorOf), ['yes', 'yes', 'yes', 'yes', 'yes', 'maybe', null, null, null]);
   assert.deepEqual(readArray('x"results":[{"a":"]\\"["},{"b":[1]}],"y":1', 'results'), [{ a: ']"[' }, { b: [1] }]);
   assert.equal(readArray('rien', 'results'), null);
   const line = JSON.stringify({ RankingDate: '2026-12-24', SimpleRate: '1009.00', DoubleRate: null, MixteRate: '99999' });
