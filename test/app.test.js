@@ -23,6 +23,14 @@ test('périodes à l’heure de Paris', () => {
   assert.equal(periodStart('all'), 0);
 });
 
+test('podium de saison', () => {
+  const m = (a, b, ptsA, ptsB) => ({ a, b, ptsA, ptsB });
+  const places = (ms) => Object.fromEntries(r.podium(ms).map((x) => [x.id, x.place]));
+  assert.deepEqual(places([m([1], [2], 30, 5), m([3], [4], 20, 10)]), { 1: 1, 3: 2, 4: 3 });
+  assert.deepEqual(places([m([1, 2], [3, 4], 30, 5)]), { 1: 1, 2: 1, 3: 3, 4: 3 }, 'égalités');
+  assert.deepEqual(places([m([1], [2], 30, 5)]), {}, 'deux joueurs : pas de podium');
+});
+
 test('saison réglable, été hors saison', () => {
   const at = (now, dates) => { const { from, last, over } = seasonAt(dates, Date.parse(now)); return [...[from, last].map((t) => new Date(t).toISOString().slice(0, 10)), over]; };
   assert.deepEqual(at('2026-12-29T10:00Z'), ['2026-09-01', '2027-06-30', false]);
@@ -283,6 +291,17 @@ test('parcours complet', async (t) => {
   assert.deepEqual([everything.matches.at(-1).off, everything.matches[0].off], [true, false]);
   const lead = (await owner('GET', `/clubs/${id}?period=all`)).players.find((p) => p.id === anaId);
   assert.ok(lead.season < lead.stats.points, 'titre sans le match hors saison');
+  // médailles : saison finie seulement, matchs hors saison ignorés
+  const medals = async () => Object.fromEntries((await owner('GET', `/clubs/${id}`)).players.filter((p) => p.medals.length).map((p) => [p.id, p.medals.map((x) => x.place)]));
+  const lastYear = Date.parse(new Date(Date.now() - 200 * 864e5).toISOString().slice(0, 10));
+  const duel = (a, b, day) => db.execute({ sql: "INSERT INTO matches(club_id,disc,a1,b1,sets,target,winner,prob_a,played_at,author,session,created_at) VALUES(?,'S',?,?,'[[15,1],[15,1]]',15,'A',0.5,?,'Léa','lot',0)", args: [id, a, b, day] });
+  await owner('POST', `/clubs/${id}/season`, { start: md(-230), end: md(-150) });
+  assert.deepEqual(await medals(), {});
+  await duel(lea, anaId, lastYear); await duel(lea, maxId, lastYear); await duel(anaId, maxId, lastYear);
+  assert.deepEqual(await medals(), { [lea]: [1], [anaId]: [2], [maxId]: [3] });
+  assert.equal((await owner('GET', `/clubs/${id}`)).players.find((p) => p.id === lea).medals[0].points, 60);
+  await owner('POST', `/clubs/${id}/season`, { start: md(-230), end: md(30) });
+  assert.deepEqual(await medals(), {}, 'saison en cours : pas encore de médaille');
   await db.execute("DELETE FROM matches WHERE session='lot'");
 
   // réactions : une par joueur, modifiable, annulable

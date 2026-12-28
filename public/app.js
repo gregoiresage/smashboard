@@ -1,5 +1,5 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS } from '/scoring.js';
-import { mascot, badgeIcon, discIcon } from '/art.js';
+import { mascot, badgeIcon, discIcon, podiumIcon } from '/art.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -306,6 +306,7 @@ function player({ c, me, byId, body, reload }, pid) {
   if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
   body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${showCote(p, 's')}</b>simple</span><span><b>${showCote(p, 'd')}</b>double</span><span><b>${showCote(p, 'm')}</b>mixte</span></div>
       <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? `Licence ${esc(p.licence)}, <a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">voir sur MyFFBaD</a>.` : ''} Points et victoires : période choisie dans le classement.</p></div></div>
+    ${p.medals.length ? `<section class="stack"><h2>${p.medals.length > 1 ? 'Médailles' : 'Médaille'} de saison</h2><ul class="badges">${p.medals.map((m) => `<li class="got">${podiumIcon(m.place)}<span><strong>${PODIUM[m.place]}</strong><span class="small">Saison ${m.season}, ${m.points.toLocaleString('fr-FR')} points</span></span></li>`).join('')}</ul></section>` : ''}
     <section class="stack"><h2>Badges : ${won(p.badges).length} sur ${BADGES.length}</h2>${badgeList(p.badges)}</section>
     <section class="stack"><h2>Derniers matchs</h2><div id="feed" class="stack"><p class="soft">Chargement des matchs…</p></div></section>
     ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.name)}</section>` : ''}
@@ -425,6 +426,7 @@ async function celebrate(before, matchId, meId) {
   d.showModal();
 }
 
+const PODIUM = [null, 'Médaille d’or', 'Médaille d’argent', 'Médaille de bronze'];
 const two = (n) => String(n).padStart(2, '0');
 function settings({ c, body, reload }) {
   const link = `${location.origin}/#/rejoindre/${c.code}`;
@@ -515,6 +517,8 @@ function points() {
     <section class="card stack"><h2>Toujours les mêmes ?</h2><p>À partir du 3e match entre les mêmes joueurs, dans la même discipline et en moins de 7 jours, les points sont divisés par deux, pour les gagnants comme pour les perdants. Variez les adversaires !</p></section>
     <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même.</p><p>La saison va du 1er septembre au 30 juin, sauf si le créateur du club a choisi d’autres dates. Les matchs joués entre deux saisons rapportent aussi des points et des badges, mais ils ne comptent ni dans le classement « Saison » ni pour les titres.</p><p>Votre titre, lui, suit tous vos points de la saison, simple, double et mixte réunis. Il repart de zéro à chaque nouvelle saison. Pour devenir une légende, il faut jouer souvent toute la saison, et réussir quelques exploits.</p>
       <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min.toLocaleString('fr-FR')} points</td></tr>`).join('')}</tbody></table></section>
+    <section class="stack"><h2>Les médailles de saison</h2><p>Quand une saison se termine, les trois premiers du classement « Saison », toutes disciplines réunies, gagnent une médaille à garder sur leur fiche. À égalité de points, la médaille est la même. Il faut au moins trois joueurs classés.</p>
+      <ul class="badges">${[1, 2, 3].map((k) => `<li class="got">${podiumIcon(k)}<span><strong>${PODIUM[k]}</strong><span class="small">Finir la saison ${['1er', '2e', '3e'][k - 1]}</span></span></li>`).join('')}</ul></section>
     <section class="stack"><h2>Les badges à décrocher</h2><p>Ils ne donnent pas de points, juste la gloire. Tous vos matchs comptent, d’une saison à l’autre.</p><p>Quand une règle donne quatre nombres, le badge a quatre paliers : bronze, argent, or et diamant. Pour les semaines de suite, une semaine où personne du club ne joue ne casse pas votre série.</p>${badgeRules()}</section>
     <section class="card stack"><h2>D’où viennent les chances ?</h2><p>La FFBaD indique qu’un écart de 100 points de cote donne 61 % de chances de gagner au mieux classé. Smashboard en déduit une courbe pour les autres écarts : c’est une estimation, pas la formule officielle. Les cotes utilisées sont celles du jour où le match est déclaré. Les points Smashboard ne changent rien à votre vrai classement.</p></section>`;
   const form = $('#sim'), show = () => {

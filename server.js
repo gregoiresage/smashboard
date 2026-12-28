@@ -91,7 +91,8 @@ function snapshot(A, B, disc, before) {
 }
 
 /** Début d'une période, à l'heure de Paris. Un match est daté à minuit UTC de son jour : on compare des jours, pas des heures. */
-const parisDay = (now) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+const parisDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' });
+const parisDay = (now) => parisDate.format(now);
 export function periodStart(period, now = Date.now()) {
   const [y, m, d] = parisDay(now).split('-').map(Number);
   if (period === 'all') return 0;
@@ -108,6 +109,22 @@ export function seasonAt([start, end] = SEASON, now = Date.now()) {
   const today = parisDay(now), year = Number(today.slice(0, 4)) - (today.slice(5) < start ? 1 : 0);
   const from = Date.parse(`${year}-${start}`), last = Date.parse(`${year + (end < start ? 1 : 0)}-${end}`);
   return { from, last, over: Date.parse(today) > last };
+}
+/** Médailles des saisons terminées : Map joueur -> [{ season, place, points }], la plus récente d'abord. Rien n'est stocké. */
+function seasonMedals(scored, dates, now = Date.now()) {
+  const seasons = new Map(), current = seasonAt(dates, now);
+  for (const m of scored) {
+    const { from, last, over } = seasonAt(dates, m.played_at);
+    if (over || (from === current.from && !current.over)) continue; // hors saison, ou saison en cours
+    if (!seasons.has(from)) seasons.set(from, { last, matches: [] });
+    seasons.get(from).matches.push(m);
+  }
+  const medals = new Map();
+  for (const [from, { last, matches }] of [...seasons].sort((a, b) => b[0] - a[0])) {
+    const season = [...new Set([from, last].map((t) => new Date(t).getUTCFullYear()))].join('-');
+    for (const { id, place, points } of rules.podium(matches)) medals.set(id, [...(medals.get(id) || []), { season, place, points }]);
+  }
+  return medals;
 }
 /** Règle qui dit si un match est dans la période demandée. */
 function inPeriod(period, dates) {
@@ -575,12 +592,13 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const disc = query.get('disc'), dates = seasonOf(club), wanted = inPeriod(query.get('period'), dates);
       const shown = scored.filter((m) => wanted(m) && (!disc || m.disc === disc));
       const season = scored.filter(inPeriod('season', dates)); // les titres ne dépendent pas des filtres
+      const medals = seasonMedals(scored, dates);
       return {
         ...base, season: { start: dates[0], end: dates[1], ...seasonAt(dates) }, code: club.code, ffbad_code: club.ffbad_code, ffbad_num: club.ffbad_num,
         players: players.map((p) => ({
           id: p.id, name: p.name, gender: p.gender, cote_s: p.cote_s, cote_d: p.cote_d, cote_m: p.cote_m,
           verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, licence: p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
-          stats: rules.playerStats(p.id, shown), season: rules.playerStats(p.id, season).points, badges: rules.playerStats(p.id, scored).badges,
+          stats: rules.playerStats(p.id, shown), season: rules.playerStats(p.id, season).points, medals: medals.get(p.id) || [], badges: rules.playerStats(p.id, scored).badges,
         })),
         messages,
       };

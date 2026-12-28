@@ -181,3 +181,15 @@ export function playerStats(playerId, scored) {
   }
   return s;
 }
+
+/**
+ * Podium d'une saison terminée : [{ id, place, points }], places 1 à 3, à partir des matchs déjà comptés (ptsA / ptsB).
+ * À égalité de points, même place, et la suivante est sautée. Il faut au moins 3 joueurs.
+ */
+export function podium(scored) {
+  const total = new Map();
+  for (const m of scored) for (const [ids, pts] of [[m.a, m.ptsA], [m.b, m.ptsB]]) for (const id of ids) total.set(id, (total.get(id) || 0) + pts);
+  if (total.size < 3) return [];
+  const all = [...total.values()];
+  return [...total].map(([id, points]) => ({ id, points, place: 1 + all.filter((x) => x > points).length })).filter((x) => x.place <= 3);
+}
