@@ -179,7 +179,7 @@ async function club(id, tab = '', arg) {
       ${tab === 'match' ? '' : `<a class="btn primary" href="#/club/${id}/match">Déclarer un match</a>`}</div>
     <nav class="tabs" aria-label="Club">${TABS.map(([t, l]) => `<a href="#/club/${id}${t && '/' + t}" ${t === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav><div id="body" class="stack"></div>`;
   const ctx = { c, me, byId, body: $('#body'), reload: () => club(id, tab, arg) };
-  ({ '': board, matchs: matches, joueurs: players, joueur: player, match: matchForm, reglages: settings }[tab] || board)(ctx, arg);
+  await ({ '': board, matchs: matches, joueurs: players, joueur: player, match: matchForm, reglages: settings }[tab] || board)(ctx, arg);
 }
 
 function gate(c) {
@@ -208,13 +208,16 @@ function whoAmI(c) {
   onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); route(); });
 }
 
+/** Choix de la période et de la discipline, communs au classement et aux matchs. */
+const seg = (key, opts) => `<div class="seg ${key === 'disc' ? 'discs' : ''}" role="group">${opts.map(([v, l, short]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${view[key] === v}">${key === 'disc' ? `${discIcon(v)}<span>${l}</span>` : short ? `<span class="wide">${l}</span><span class="tight">${short}</span>` : l}</button>`).join('')}</div>`;
+const filters = () => `<div class="row between">${seg('period', [['week', 'Cette semaine', 'Semaine'], ['month', 'Ce mois', 'Mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>`;
+
 function board({ c, me, body, reload }) {
-  const seg = (key, opts) => `<div class="seg ${key === 'disc' ? 'discs' : ''}" role="group">${opts.map(([v, l, short]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${view[key] === v}">${key === 'disc' ? `${discIcon(v)}<span>${l}</span>` : short ? `<span class="wide">${l}</span><span class="tight">${short}</span>` : l}</button>`).join('')}</div>`;
   const ranked = c.players.filter((p) => p.active && p.stats.played).sort((a, b) => b.stats.points - a.stats.points || b.stats.won / b.stats.played - a.stats.won / a.stats.played);
   ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
   const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
-  body.innerHTML = `<div class="row between">${seg('period', [['week', 'Cette semaine', 'Semaine'], ['month', 'Ce mois', 'Mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>
+  body.innerHTML = `${filters()}
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}</div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong> ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}
@@ -230,11 +233,11 @@ function reactions(m, me, byId, open) {
   return `${got.map(chip).join('')}<button type="button" data-open aria-expanded="${open}">${open ? 'Fermer' : mine ? 'Changer' : 'Réagir'}</button>
     ${open ? `<div class="palette" role="group" aria-label="Choisir une réaction">${REACTIONS.map(([k, icon, label]) => `<button type="button" data-react="${k}" aria-pressed="${k === mine}" title="${label}" aria-label="${label}">${icon}</button>`).join('')}</div>${got.length ? `<p class="small soft">${got.map(([k, icon]) => `${icon} ${who(k)}`).join('<br>')}</p>` : ''}` : ''}`;
 }
-function bindReactions({ c, me, byId, body }) {
+function bindReactions({ c, me, byId, body, matches }) {
   if (!me) return;
   $$('.reacts', body).forEach((box) => box.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    const m = c.matches.find((x) => x.id === Number(box.dataset.match)), draw = (open) => { box.innerHTML = reactions(m, me, byId, open); };
+    const m = matches.find((x) => x.id === Number(box.dataset.match)), draw = (open) => { box.innerHTML = reactions(m, me, byId, open); };
     if ('open' in b.dataset) { draw(b.getAttribute('aria-expanded') !== 'true'); $('[data-open]', box).focus(); return; }
     $$('button', box).forEach((x) => (x.disabled = true));
     try { m.reactions = (await api('POST', `/clubs/${c.id}/matches/${m.id}/reaction`, { me: me.id, kind: b.getAttribute('aria-pressed') === 'true' ? '' : b.dataset.react })).reactions; } catch (x) { toast(x.message); }
@@ -244,11 +247,48 @@ function bindReactions({ c, me, byId, body }) {
 const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
 function matchList(ms, c, byId, me) {
   const line = (m, side) => { const win = m.winner === side, ids = side === 'A' ? m.a : m.b, k = side === 'A' ? 0 : 1; return `<span class="faces">${ids.map((i) => mascot(i)).join('')}</span><span class="${win ? 'win' : 'lost'}">${names(ids, byId)}</span><span class="score ${win ? 'win' : 'lost'}">${m.sets.map((s) => String(s[k]).padStart(2, '\u2007')).join('  ')}  +${m['pts' + side]}</span>`; };
-  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${DISC[m.disc]}, ${fmtDate(m.played_at)}, déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
+  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${DISC[m.disc]}, déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
 }
-function matches({ c, me, byId, body }) {
-  body.innerHTML = c.matches.length ? `<div class="card">${matchList(c.matches, c, byId, me)}</div>` : `<div class="card who">${mascot(3)}<div class="stack"><h2>Silence dans le gymnase</h2><p class="soft">Aucun match déclaré pour l’instant. Qui se lance ?</p></div></div>`;
-  bindReactions({ c, me, byId, body });
+/**
+ * Liste de matchs par jour, avec « Voir plus ». Remplit `box` et renvoie la première réponse du serveur.
+ * `ctx.matches` garde les matchs affichés, pour les réactions.
+ */
+async function matchFeed(ctx, box, query) {
+  const { c, me, byId } = ctx, load = (after) => api('GET', `/clubs/${c.id}/matches?${new URLSearchParams({ ...query, ...(after && { after }) })}`);
+  const first = await load(), year = new Date().getUTCFullYear();
+  let list = first.matches, more = first.more;
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  const title = (t) => new Date(t).toLocaleDateString('fr-FR', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', ...(new Date(t).getUTCFullYear() !== year && { year: 'numeric' }) }).replace(/^./, (x) => x.toUpperCase()).replace(/ 1 /, ' 1er ');
+  const draw = () => {
+    const days = [...Map.groupBy(list, (m) => day(m.played_at)).values()];
+    box.innerHTML = days.map((ms) => `<section class="card"><h3>${title(ms[0].played_at)}</h3>${matchList(ms, c, byId, me)}</section>`).join('')
+      + (more ? `<div class="more"><button type="button" data-more>Voir plus</button><span class="small soft">${list.length} sur ${first.total}</span></div>` : '');
+    bindReactions({ c, me, byId, body: box, matches: list });
+    $('[data-more]', box)?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      const shown = list.length, last = list.at(-1);
+      try { const next = await load(`${last.played_at}.${last.id}`); list = [...list, ...next.matches]; more = next.more; } catch (x) { toast(x.message); e.target.disabled = false; return; }
+      draw();
+      const li = $$('.match', box)[shown]; if (li) { li.tabIndex = -1; li.focus({ preventScroll: true }); } // la lecture reprend au premier nouveau match
+    });
+  };
+  draw();
+  return first;
+}
+
+let onlyMine = false;
+async function matches(ctx) {
+  const { me, body } = ctx, when = { week: 'cette semaine', month: 'ce mois-ci', season: 'cette saison', all: 'depuis le début' }[view.period];
+  body.innerHTML = `${filters()}<div class="row between"><p id="total" aria-live="polite">Chargement des matchs…</p>${me ? `<button id="mine" aria-pressed="${onlyMine}">Mes matchs</button>` : ''}</div><div id="feed" class="stack"></div>`;
+  const total = $('#total', body), box = $('#feed', body);
+  const again = async (sel) => { await matches(ctx); $(sel, body)?.focus({ preventScroll: true }); };
+  onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await again(`[data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`); });
+  onClick('#mine', async () => { onlyMine = !onlyMine; await again('#mine'); });
+  const { total: n, counts } = await matchFeed(ctx, box, { ...view, ...(onlyMine && me && { player: me.id }) });
+  const all = counts.S + counts.D + counts.M, mine = onlyMine && me ? ' avec vous' : '';
+  const parts = [[counts.S, 'simple'], [counts.D, 'double'], [counts.M, 'mixte']].filter(([k]) => k).map(([k, w]) => plural(k, w));
+  total.innerHTML = view.disc ? `<strong>${plural(n, 'match')} en ${DISC[view.disc].toLowerCase()}</strong>${mine} ${when}${all ? `, sur ${all}` : ''}` : `<strong>${plural(n, 'match')}</strong>${mine} ${when}${parts.length > 1 ? ` : ${parts.join(', ')}` : ''}`;
+  if (!n) box.innerHTML = `<div class="card who">${mascot(3)}<div class="stack"><h2>Silence dans le gymnase</h2><p class="soft">Aucun match à afficher avec ces choix. Qui se lance ?</p></div></div>`;
 }
 
 function players({ c, body }) {
@@ -261,23 +301,24 @@ function players({ c, body }) {
 function player({ c, me, byId, body, reload }, pid) {
   const p = byId.get(Number(pid));
   if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
-  const ms = c.matches.filter((m) => [...m.a, ...m.b].includes(p.id));
   body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${showCote(p, 's')}</b>simple</span><span><b>${showCote(p, 'd')}</b>double</span><span><b>${showCote(p, 'm')}</b>mixte</span></div>
       <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? `Licence ${esc(p.licence)}, <a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">voir sur MyFFBaD</a>.` : ''} Points et victoires : période choisie dans le classement.</p></div></div>
     <section class="stack"><h2>Badges : ${won(p.badges).length} sur ${BADGES.length}</h2>${badgeList(p.badges)}</section>
-    ${ms.length ? `<section class="card"><h2>Derniers matchs</h2>${matchList(ms.slice(0, 20), c, byId, me)}</section>` : ''}
+    <section class="stack"><h2>Derniers matchs</h2><div id="feed" class="stack"><p class="soft">Chargement des matchs…</p></div></section>
     ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.name)}</section>` : ''}
     ${p.active && c.admin ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
     <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
   if ($('#find')) bindFinder(c, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); }, { link: true });
-  bindReactions({ c, me, byId, body });
+  const feed = $('#feed', body);
+  matchFeed({ c, me, byId }, feed, { period: 'all', player: p.id }).then(({ total }) => { if (!total) feed.innerHTML = '<p class="soft">Aucun match pour l’instant.</p>'; }).catch((e) => { feed.innerHTML = `<p class="error">${esc(e.message)}</p>`; });
   if ($('#edit')) onSubmit($('#edit'), async (f) => { await api('PATCH', `/clubs/${c.id}/players/${p.id}`, f); toast('Cotes enregistrées. Elles comptent pour les prochains matchs.'); await reload(); });
   onClick('#switch', () => { setMe(c.id, null); location.hash = `#/club/${c.id}`; });
   onClick('#del', async () => { if (!confirm(`Retirer ${p.name} ? Ses matchs restent, sans son nom. C’est définitif.`)) return; await api('DELETE', `/clubs/${c.id}/players/${p.id}`); location.hash = `#/club/${c.id}/joueurs`; });
 }
 
-function matchForm({ c, me, byId, body }, mid) {
-  const old = mid ? c.matches.find((m) => m.id === Number(mid) && m.canEdit) : null;
+const oneMatch = async (clubId, id) => (await api('GET', `/clubs/${clubId}/matches?id=${id}`)).matches[0];
+async function matchForm({ c, me, byId, body }, mid) {
+  const found = /^\d+$/.test(mid) ? await oneMatch(c.id, mid) : null, old = found?.canEdit ? found : null;
   if (mid && !old) { body.innerHTML = '<p>Ce match n’est pas modifiable depuis cet appareil.</p>'; return; }
   if (!me) { body.innerHTML = `<p>Choisissez d’abord <a href="#/club/${c.id}">votre nom</a>.</p>`; return; }
   let disc = old?.disc || 'S';
@@ -352,7 +393,7 @@ function matchForm({ c, me, byId, body }, mid) {
 
 /** Écran de fin de match : vainqueurs, points et badges gagnés à l'instant. */
 async function celebrate(before, matchId, meId) {
-  const c = await api('GET', `/clubs/${before.id}`), m = c.matches.find((x) => x.id === matchId);
+  const [c, m] = await Promise.all([api('GET', `/clubs/${before.id}`), oneMatch(before.id, matchId)]);
   if (!m) { toast('Match enregistré.'); return; }
   const byId = new Map(c.players.map((p) => [p.id, p])), side = m.winner, winners = side === 'A' ? m.a : m.b;
   const chance = side === 'A' ? m.prob_a : 1 - m.prob_a, mine = [...m.a, ...m.b].includes(meId), won = winners.includes(meId);

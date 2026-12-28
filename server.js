@@ -10,7 +10,7 @@ import * as myffbad from './ffbad.js';
 import { minorOf } from './ffbad.js';
 
 const scrypt = promisify(scryptCb);
-const DAY = 864e5;
+const DAY = 864e5, PAGE = 20; // matchs envoyés à la fois
 const FIXED_CODE = 'Le code FFBaD du club est définitif.';
 const NO_MINOR = 'Les joueurs mineurs ne peuvent pas être ajoutés.';
 
@@ -533,14 +533,12 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         count: (await one('SELECT COUNT(*) n FROM players WHERE club_id=? AND active=1', club.id)).n,
       };
       if (!session) return base; // les noms et résultats restent dans le club
-      const [matches, players, messages, ages, reactions] = await Promise.all([
+      const [matches, players, messages, ages] = await Promise.all([
         all('SELECT * FROM matches WHERE club_id=?', club.id),
         all('SELECT * FROM players WHERE club_id=? ORDER BY name COLLATE NOCASE', club.id),
         session.admin ? all('SELECT id,name,contact,body,created_at FROM messages WHERE club_id=? ORDER BY id DESC', club.id) : [],
         all('SELECT licence,category FROM roster WHERE club_id=?', club.id),
-        all('SELECT match_id,player_id,kind FROM reactions WHERE club_id=? ORDER BY rowid', club.id),
       ]);
-      const reacted = Map.groupBy(reactions, (r) => r.match_id);
       const age = new Map(ages.map((r) => [r.licence, minorOf(r.category)]));
       const scored = rules.scoreMatches(matches.map(shapeMatch));
       const disc = query.get('disc'), from = periodStart(query.get('period'));
@@ -553,7 +551,6 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
           verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, licence: p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
           stats: rules.playerStats(p.id, shown), season: rules.playerStats(p.id, season).points, badges: rules.playerStats(p.id, scored).badges,
         })),
-        matches: scored.slice(-200).reverse().map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token, reactions: (reacted.get(m.id) || []).map((r) => [r.player_id, r.kind]) })),
         messages,
       };
     }],
@@ -640,6 +637,24 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         ['DELETE FROM reactions WHERE player_id=?', p.id],
       ]);
       return {};
+    }],
+
+    // Matchs du plus récent au plus ancien, PAGE à la fois. `after` (date.id du dernier reçu) donne la suite ; `id` un seul match.
+    ['GET', /^\/api\/clubs\/(\d+)\/matches$/, 'member', async ({ params, query, session }) => {
+      const scored = rules.scoreMatches((await all('SELECT * FROM matches WHERE club_id=?', params[0])).map(shapeMatch)).reverse();
+      const from = periodStart(query.get('period')), player = Number(query.get('player')), disc = query.get('disc'), only = Number(query.get('id'));
+      const inScope = only ? scored.filter((m) => m.id === only) : scored.filter((m) => m.played_at >= from && (!player || m.a.includes(player) || m.b.includes(player)));
+      const counts = { S: 0, D: 0, M: 0 };
+      for (const m of inScope) counts[m.disc]++;
+      const list = disc ? inScope.filter((m) => m.disc === disc) : inScope;
+      const [day, id] = (query.get('after') || '').split('.').map(Number);
+      const rest = id ? list.filter((m) => m.played_at < day || (m.played_at === day && m.id < id)) : list;
+      const page = rest.slice(0, PAGE), ids = page.map((m) => m.id);
+      const reacted = Map.groupBy(ids.length ? await all(`SELECT match_id,player_id,kind FROM reactions WHERE match_id IN (${ids.map(() => '?')}) ORDER BY rowid`, ...ids) : [], (r) => r.match_id);
+      return {
+        total: list.length, counts, more: rest.length > page.length,
+        matches: page.map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token, reactions: (reacted.get(m.id) || []).map((r) => [r.player_id, r.kind]) })),
+      };
     }],
 
     ['POST', /^\/api\/clubs\/(\d+)\/matches$/, 'member', async ({ params, body, session }) => {

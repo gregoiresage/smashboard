@@ -158,8 +158,10 @@ test('parcours complet', async (t) => {
   const match = { me: anaId, disc: 'S', a: [lea], b: [anaId], sets: [[15, 10], [15, 12]], played_at: new Date().toISOString().slice(0, 10) };
   const { id: mid } = await ana('POST', `/clubs/${id}/matches`, match);
   assert.equal((await bob('DELETE', `/clubs/${id}/matches/${mid}`)).status, 403, 'autre appareil');
+  const feed = (who, q = 'period=all') => who('GET', `/clubs/${id}/matches?${q}`);
   let view = await bob('GET', `/clubs/${id}?period=season`);
-  assert.equal(view.matches[0].session, undefined, 'session jamais exposée');
+  assert.equal((await feed(bob)).matches[0].session, undefined, 'session jamais exposée');
+  assert.equal((await feed(stranger)).status, 401);
   assert.ok(view.players.find((p) => p.id === lea).badges.some((b) => b.id === 'geant' && b.level === 1));
   assert.ok(view.players.find((p) => p.id === lea).stats.points > 40);
   const seasonOf = async (q) => (({ stats, season }) => [stats.points, season])((await bob('GET', `/clubs/${id}?${q}`)).players.find((p) => p.id === lea));
@@ -171,7 +173,7 @@ test('parcours complet', async (t) => {
   assert.equal((await ana('POST', `/clubs/${id}/matches`, { ...match, target: 21, sets: [[21, 10], [21, 12]] })).status, 400);
   await db.execute(`UPDATE matches SET target=21 WHERE id=${mid}`);
   assert.equal((await ana('PATCH', `/clubs/${id}/matches/${mid}`, { ...match, sets: [[10, 21], [12, 21]] })).status, 200, 'ancien format gardé');
-  assert.equal((await bob('GET', `/clubs/${id}`)).matches[0].winner, 'B');
+  assert.equal((await feed(bob)).matches[0].winner, 'B');
   assert.equal((await ana('POST', `/clubs/${id}/matches`, { ...match, disc: 'M', a: [lea, anaId], b: [anaId, lea] })).status, 400);
 
   // cotes vérifiées pendant la déclaration
@@ -187,11 +189,11 @@ test('parcours complet', async (t) => {
   assert.equal(now(lea).verified, true, 'fixée par le créateur');
   assert.equal(now(anaId).verified, true, 'confirmée sans changement');
   assert.ok(now(lea).at_s > now(lea).at_d, 'seule la discipline jouée est datée');
-  assert.equal(view.matches.find((m) => m.id === m2).prob_a, 0.5);
+  assert.equal((await feed(bob)).matches.find((m) => m.id === m2).prob_a, 0.5);
   assert.equal((await owner('POST', `/clubs/${id}/matches`, { ...match, cotes: { [lea]: 99999 } })).status, 400);
-  assert.equal((await bob('GET', `/clubs/${id}`)).matches.length, 2, 'cote invalide : rien enregistré');
+  assert.equal((await feed(bob)).matches.length, 2, 'cote invalide : rien enregistré');
   await owner('PATCH', `/clubs/${id}/matches/${m2}`, { ...match, cotes: { [lea]: 1400 } });
-  assert.ok((await bob('GET', `/clubs/${id}`)).matches.find((m) => m.id === m2).prob_a < 0.5, 'recalcul à la correction');
+  assert.ok((await feed(bob)).matches.find((m) => m.id === m2).prob_a < 0.5, 'recalcul à la correction');
   await owner('DELETE', `/clubs/${id}/matches/${m2}`);
 
   // chaque match garde les cotes de ses joueurs : on peut tout recalculer
@@ -236,13 +238,35 @@ test('parcours complet', async (t) => {
   await owner('POST', `/clubs/${id}/code`);
   assert.equal((await ana('GET', `/clubs/${id}`)).member, false, 'ancien accès coupé');
   assert.equal((await owner('GET', `/clubs/${id}`)).admin, true);
+  // des centaines de matchs : par pages, sans trou ni doublon, même si un match est déclaré entre deux pages
+  const add = (disc, day) => db.execute({ sql: "INSERT INTO matches(club_id,disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,author,session,created_at) SELECT club_id,?,a1,a2,b1,b2,sets,target,winner,prob_a,?,'Léa','lot',0 FROM matches WHERE id=?", args: [disc, day, mid] });
+  const base = Date.UTC(2020, 0, 1), had = (await feed(owner)).total;
+  for (let i = 0; i < 130; i++) await add('SDM'[i % 3], base + Math.floor(i / 7) * 864e5);
+  const seen = [];
+  let page = await feed(owner);
+  assert.deepEqual([page.total, page.counts.D, page.matches.length, page.more], [had + 130, 43, 20, true]);
+  for (;;) {
+    seen.push(...page.matches);
+    if (seen.length === 40) await add('S', Date.now()); // nouveau match en tête pendant la lecture
+    if (!page.more) break;
+    page = await feed(owner, `period=all&after=${seen.at(-1).played_at}.${seen.at(-1).id}`);
+  }
+  assert.deepEqual([seen.length, new Set(seen.map((m) => m.id)).size], [had + 130, had + 130]);
+  assert.ok(seen.every((m, i) => !i || seen[i - 1].played_at >= m.played_at), 'du plus récent au plus ancien');
+  assert.deepEqual((({ total: n, counts }) => [n, counts.M])(await feed(owner, 'period=all&disc=D')), [43, 43]);
+  assert.ok((await feed(owner, 'period=season')).total < 10, 'période');
+  assert.equal((await feed(owner, `period=all&player=${maxId}`)).total, 0, 'matchs d’un joueur');
+  const oldest = seen.at(-1).id;
+  assert.deepEqual((await feed(owner, `id=${oldest}`)).matches.map((m) => [m.id, m.canEdit]), [[oldest, true]], 'un ancien match reste accessible');
+  await db.execute("DELETE FROM matches WHERE session='lot'");
+
   // réactions : une par joueur, modifiable, annulable
   await ana('POST', '/join', { code: (await owner('GET', `/clubs/${id}`)).code });
   const react = (who, me, kind, match = mid) => who('POST', `/clubs/${id}/matches/${match}/reaction`, { me, kind });
   assert.deepEqual((await react(ana, anaId, 'feu')).reactions, [[anaId, 'feu']]);
   assert.deepEqual((await react(owner, lea, 'rire')).reactions, [[anaId, 'feu'], [lea, 'rire']]);
   assert.equal((await react(ana, anaId, 'choc')).reactions.length, 2, 'remplacée');
-  assert.deepEqual((await owner('GET', `/clubs/${id}`)).matches.find((m) => m.id === mid).reactions.sort(), [[anaId, 'choc'], [lea, 'rire']].sort());
+  assert.deepEqual((await feed(owner)).matches.find((m) => m.id === mid).reactions.sort(), [[anaId, 'choc'], [lea, 'rire']].sort());
   assert.deepEqual((await react(ana, anaId, '')).reactions, [[lea, 'rire']], 'annulée');
   assert.deepEqual([(await react(stranger, lea, 'feu')).status, (await react(ana, anaId, '<b>')).status, (await react(ana, 99999, 'feu')).status, (await react(ana, anaId, 'feu', 99999)).status], [401, 400, 400, 404]);
   assert.equal((await owner('DELETE', `/clubs/${id}/matches/${mid}`)).status, 200);
