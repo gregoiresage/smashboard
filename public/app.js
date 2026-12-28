@@ -177,7 +177,7 @@ async function club(id, tab = '', arg) {
   if (!me && tab !== 'reglages') return whoAmI(c);
   $('#nav').innerHTML = me ? `<a href="#/club/${id}/joueur/${me.id}">${esc(me.name)}${mascot(me.id)}</a>` : '';
   main.innerHTML = `<div class="row between"><div><h1>${esc(c.name)}</h1><p class="soft">${esc(c.city)}, ${plural(c.count, 'joueur')}</p></div>
-      ${tab === 'match' ? '' : `<a class="btn primary" href="#/club/${id}/match">Déclarer un match</a>`}</div>
+      ${tab === 'match' ? '' : `<a class="btn primary declare" href="#/club/${id}/match">Déclarer un match</a>`}</div>
     <nav class="tabs" aria-label="Club">${TABS.map(([t, l]) => `<a href="#/club/${id}${t && '/' + t}" ${t === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav><div id="body" class="stack"></div>`;
   const ctx = { c, me, byId, body: $('#body'), reload: () => club(id, tab, arg) };
   await ({ '': board, matchs: matches, joueurs: players, joueur: player, match: matchForm, reglages: settings }[tab] || board)(ctx, arg);
