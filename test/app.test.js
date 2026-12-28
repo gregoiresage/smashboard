@@ -9,7 +9,7 @@ test('probabilité et points', () => {
   assert.equal(r.winProbability(1000, 1000), 0.5);
   assert.ok(Math.abs(r.winProbability(1100, 1000) - 0.61) < 1e-9);
   assert.equal(r.winPoints(0.5), 30);
-  assert.ok(r.winPoints(0.2) > r.winPoints(0.8));
+  assert.deepEqual([1, 0.8, 0.5, 0.25, 0.1, 0.01, 0].map(r.winPoints), [15, 19, 30, 60, 150, 150, 150], 'proportionnels, plafonnés');
 });
 
 test('scores de sets', () => {

@@ -30,8 +30,12 @@ export function matchWinner(sets, target = 21) {
   return w[0] !== w[1] ? w[2] : null;
 }
 
-/** Points d'une victoire selon la probabilité qu'avait le vainqueur de gagner. */
-export const winPoints = (p) => 10 + Math.round(40 * (1 - p));
+/**
+ * Points d'une victoire, inversement proportionnels à la probabilité qu'avait le vainqueur de gagner :
+ * 30 à chances égales, le double avec deux fois moins de chances. Plafond atteint à 10 % de chances.
+ */
+export const WIN_MAX = 150;
+export const winPoints = (p) => Math.min(WIN_MAX, Math.round(15 / p));
 /** Points d'une défaite : 5, et 5 de plus si un set est pris. */
 export const lossPoints = (tookSet) => (tookSet ? 10 : 5);
 
