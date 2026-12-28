@@ -1,4 +1,4 @@
-import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS } from '/scoring.js';
+import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, validSet } from '/scoring.js';
 import { mascot, badgeIcon, discIcon, podiumIcon } from '/art.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -334,8 +334,7 @@ async function matchForm({ c, me, byId, body }, mid) {
     <div class="court"><div class="lines halves"><div id="A"></div><div id="B"></div></div><p class="odds" aria-live="polite"></p></div>
     <div id="cotes"></div>
     <div><h2>Score</h2><p class="soft small">2 sets gagnants de ${old?.target || 15} points.</p></div>
-    <div class="sets">${[0, 1, 2].map((i) => `<div class="set"><span>${i + 1}${i ? 'e' : 'er'} set</span>${[0, 1].map((s) => `<input name="s${i}${s}" type="number" inputmode="numeric" min="0" max="30" aria-label="Set ${i + 1}, ${s ? 'camp de droite' : 'camp de gauche'}" value="${old?.sets[i]?.[s] ?? ''}" ${i < 2 ? 'required' : ''}>`).join('<span>-</span>')}</div>`).join('')}</div>
-    <p class="soft small">Laissez le 3e set vide si le match s’est fini en deux.</p>
+    <div class="sets">${[0, 1, 2].map((i) => `<div class="set" ${i === 2 ? 'id="set3" hidden' : ''}><span>${i + 1}${i ? 'e' : 'er'} set</span>${[0, 1].map((s) => `<input name="s${i}${s}" type="number" inputmode="numeric" min="0" max="30" aria-label="Set ${i + 1}, ${s ? 'camp de droite' : 'camp de gauche'}" value="${old?.sets[i]?.[s] ?? ''}" required ${i === 2 ? 'disabled' : ''}>`).join('<span>-</span>')}</div>`).join('')}</div>
     <label>Date<input name="played_at" type="date" required max="${today()}" value="${old ? new Date(old.played_at).toISOString().slice(0, 10) : today()}"></label>
     <p class="error" role="alert"></p><div class="row"><button class="primary">${old ? 'Enregistrer la correction' : 'Enregistrer le match'}</button>${old ? '<button type="button" id="del" class="danger">Supprimer le match</button>' : ''}</div></form>`;
   const ids = (s) => [sel[s + 1], disc === 'S' ? null : sel[s + 2]].filter(Boolean);
@@ -384,8 +383,17 @@ async function matchForm({ c, me, byId, body }, mid) {
   };
   $$('[data-d]').forEach((b) => b.addEventListener('click', () => { disc = b.dataset.d; draw(); }));
   draw();
+  // Le 3e set n'apparaît que si chaque camp a gagné un des deux premiers. Caché, il garde sa saisie mais n'est pas envoyé.
+  const third = $('#set3', body);
+  const decider = () => {
+    const w = [0, 1].map((i) => { const [a, b] = [0, 1].map((s) => $(`[name=s${i}${s}]`, body).value); return a !== '' && b !== '' && validSet([Number(a), Number(b)], old?.target || 15) ? Number(a) > Number(b) : null; });
+    third.hidden = w.includes(null) || w[0] === w[1];
+    $$('input', third).forEach((x) => { x.disabled = third.hidden; });
+  };
+  $$('.set input', body).forEach((x) => x.addEventListener('input', decider));
+  decider();
   onSubmit($('form', body), async (f) => {
-    const sets = [0, 1, 2].filter((i) => f[`s${i}0`] !== '' || f[`s${i}1`] !== '').map((i) => [0, 1].map((s) => (f[`s${i}${s}`] === '' ? null : Number(f[`s${i}${s}`]))));
+    const sets = (third.hidden ? [0, 1] : [0, 1, 2]).map((i) => [0, 1].map((s) => (f[`s${i}${s}`] === '' ? null : Number(f[`s${i}${s}`]))));
     if (reading.size) { await Promise.all(reading.values()); if (!$('form', body).reportValidity()) return; }
     const saved = await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me.id, disc, a: ids('a'), b: ids('b'), sets, played_at: f.played_at,
       cotes: Object.fromEntries([...ids('a'), ...ids('b')].filter((i) => typed[key(i)] != null).map((i) => [i, typed[key(i)]])) });
