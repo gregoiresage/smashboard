@@ -36,5 +36,25 @@ const ICONS = {
   complet: ['#ff8fcb', '<circle cx="24" cy="16" r="7"/><circle cx="16" cy="30" r="7"/><circle cx="32" cy="30" r="7"/>'],
   duo: ['#ff6f91', '<path d="M24 37C10 28 10 20 12 16c3-5 10-4 12 1 2-5 9-6 12-1 2 4 2 12-12 21z"/>'],
   marathon: ['#7bb531', '<path d="M21 7h6v4h-6z"/><circle cx="24" cy="26" r="13"/><path d="M24 18v8l5 4" fill="none" stroke="#4d7a14" stroke-width="3" stroke-linecap="round"/>'],
+  fidele: ['#3f8ef0', '<path d="M11 13h26v7H11zM11 22h26v14H11z"/><path d="M16 9v6M32 9v6" stroke="#fff" stroke-width="3" stroke-linecap="round"/><path d="M18 29l4 4 8-8" fill="none" stroke="#3f8ef0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'],
+  machine: ['#e0564a', '<path d="M21 8h6l1 4 4 2 4-2 3 5-3 3v4l3 3-3 5-4-2-4 2-1 4h-6l-1-4-4-2-4 2-3-5 3-3v-4l-3-3 3-5 4 2 4-2z"/><circle cx="24" cy="22" r="5" fill="#e0564a"/>'],
+  papillon: ['#c65fe0', '<path d="M23 22C19 9 8 9 9 17c0 6 6 8 11 8-7 1-9 6-6 10 4 4 9-3 9-9zM25 22c4-13 15-13 14-5 0 6-6 8-11 8 7 1 9 6 6 10-4 4-9-3-9-9z"/><path d="M24 19v17M24 18l-3-6M24 18l3-6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'],
+  tour: ['#22a79a', '<path d="M35 17a13 13 0 1 0 2 8" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M38 9v11H27z"/><circle cx="24" cy="24" r="4"/>'],
+  chasseur: ['#d9483b', '<path d="M24 9a15 15 0 1 0 0 30 15 15 0 0 0 0-30zm0 5a10 10 0 1 1 0 20 10 10 0 0 1 0-20z" fill-rule="evenodd"/><circle cx="24" cy="24" r="5"/>'],
+  serieS: ['#4a7ff0', '<path d="M12 21l5 4 7-9 7 9 5-4-3 9H15z" transform="translate(0 -7)"/><text x="24" y="38" text-anchor="middle" font-size="14" font-weight="700" font-family="Fredoka, sans-serif">S</text>'],
+  serieD: ['#15a06e', '<path d="M12 21l5 4 7-9 7 9 5-4-3 9H15z" transform="translate(0 -7)"/><text x="24" y="38" text-anchor="middle" font-size="14" font-weight="700" font-family="Fredoka, sans-serif">D</text>'],
+  serieM: ['#e2679f', '<path d="M12 21l5 4 7-9 7 9 5-4-3 9H15z" transform="translate(0 -7)"/><text x="24" y="38" text-anchor="middle" font-size="14" font-weight="700" font-family="Fredoka, sans-serif">M</text>'],
+  bout: ['#8a6df0', '<path d="M14 9h20v4c0 5-4 8-7 11 3 3 7 6 7 11v4H14v-4c0-5 4-8 7-11-3-3-7-6-7-11z"/><path d="M18 35c1-4 11-4 12 0z" fill="#8a6df0"/>'],
+  roue: ['#5c6b8a', '<circle cx="24" cy="24" r="13" fill="none" stroke="#fff" stroke-width="3.4"/><path d="M24 12v24M12 24h24M15.500 15.500l17 17M32.500 15.500l-17 17" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24" cy="24" r="3.4"/>'],
+  revanche: ['#f07f2e', '<path d="M15 19h13a7 7 0 0 1 0 14H17" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 10v18L8 19z"/>'],
+  bete: ['#4b3f8f', '<path d="M12 11l6 5a14 14 0 0 1 12 0l6-5v15a12 12 0 0 1-24 0z"/><path d="M17 22l6 3M31 22l-6 3M19 32l2-2 3 2 3-2 2 2" fill="none" stroke="#4b3f8f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'],
+  gloire: ['#f2a500', '<circle cx="24" cy="24" r="7.500"/><path d="M24 9v3M24 36v3M9 24h3M36 24h3M13.500 13.500l2 2M32.500 32.500l2 2M34.500 13.500l-2 2M15.500 32.500l-2 2" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>'],
+  triathlon: ['#1f9fc4', '<path d="M18 14h12v22H18zM8 21h9v15H8zM31 25h9v11h-9z"/>'],
+  rois: ['#a86bdc', '<path d="M10 33l-2-18 9 7 7-12 7 12 9-7-2 18zM11 35h26v4H11z"/>'],
+  ascenseur: ['#3aa655', '<path d="M12 9h24v30H12z"/><path d="M24 13l6 8H18zM24 35l-6-8h12z" fill="#3aa655"/>'],
+  coeur: ['#e8506e', '<path d="M24 38C10 29 9 21 12 16c3-5 10-4 12 1 2-5 9-6 12-1 3 5 2 13-12 22z"/><path d="M17 24l12 6M19 30l8-6" stroke="#e8506e" stroke-width="3" stroke-linecap="round"/>'],
+  presque: ['#7d8797', '<circle cx="21" cy="26" r="12" fill="none" stroke="#fff" stroke-width="3"/><circle cx="21" cy="26" r="4"/><path d="M38 9L29 17M38 9v6M38 9h-6" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>'],
 };
-export const badgeIcon = (id) => `<svg class="medal" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="${ICONS[id][0]}" stroke="${INK}" stroke-width="2.4"/><g fill="#fff">${ICONS[id][1]}</g></svg>`;
+const METALS = [null, '#c97a3a', '#b9c3d6', '#ffc928', '#7fe6ff']; // bronze, argent, or, diamant
+/** Médaille ; `tier` (1 à 4) ajoute l'anneau et les étoiles du palier. */
+export const badgeIcon = (id, tier = 0) => `<svg class="medal" viewBox="-4 -4 56 56" aria-hidden="true">${tier ? `<circle cx="24" cy="24" r="25.500" fill="${METALS[tier]}" stroke="${INK}" stroke-width="2"/>` : ''}<circle cx="24" cy="24" r="${tier ? 20.5 : 22}" fill="${ICONS[id][0]}" stroke="${INK}" stroke-width="2.4"/><g fill="#fff"${tier ? ' transform="translate(2.4 2.4) scale(.9)"' : ''}>${ICONS[id][1]}</g></svg>`;

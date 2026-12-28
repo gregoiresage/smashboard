@@ -135,7 +135,7 @@ test('parcours complet', async (t) => {
   assert.equal((await bob('DELETE', `/clubs/${id}/matches/${mid}`)).status, 403, 'autre appareil');
   let view = await bob('GET', `/clubs/${id}?period=season`);
   assert.equal(view.matches[0].session, undefined, 'session jamais exposée');
-  assert.ok(view.players.find((p) => p.id === lea).badges.includes('geant'));
+  assert.ok(view.players.find((p) => p.id === lea).badges.some((b) => b.id === 'geant' && b.level === 1));
   assert.ok(view.players.find((p) => p.id === lea).stats.points > 40);
   assert.equal((await ana('PATCH', `/clubs/${id}/matches/${mid}`, { ...match, sets: [[10, 15], [12, 15]] })).status, 200);
   // sets de 15 seulement, sauf pour corriger un ancien match en 21
@@ -238,4 +238,53 @@ test('lecture du format MyFFBaD', () => {
   const line = JSON.stringify({ RankingDate: '2026-12-24', SimpleRate: '1009.00', DoubleRate: null, MixteRate: '99999' });
   assert.deepEqual(toRanking('0:{}\n1:' + line + '\n'), { date: '2026-12-24', s: 1009, d: null, m: null });
   assert.equal(toRanking('0:{}\n1:null\n'), null);
+});
+
+test('badges', () => {
+  const DAY = 864e5, monday = Date.UTC(2026, 8, 7);
+  let id = 0;
+  const play = (o) => ({ id: ++id, disc: 'S', a: [1], b: [2], sets: [[15, 10], [15, 10]], winner: 'A', prob_a: 0.5, target: 15, played_at: monday, ...o });
+  const lose = (o) => play({ winner: 'B', sets: [[10, 15], [10, 15]], ...o });
+  const badges = (list, who = 1) => Object.fromEntries(r.playerStats(who, r.scoreMatches(list)).badges.map((b) => [b.id, b]));
+  const has = (list, badge, who) => !!badges(list, who)[badge]?.level;
+  const times = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+
+  // paliers
+  const mates = (n) => times(n, (i) => play({ disc: 'D', a: [1, 10 + i], b: [2, 3] }));
+  assert.deepEqual([4, 5, 9, 10, 15, 20].map((n) => badges(mates(n)).papillon.level), [0, 1, 1, 2, 3, 4]);
+  assert.equal(badges(mates(4)).papillon.n, 4, 'avancement');
+  assert.deepEqual([has(mates(4), 'rois'), has(mates(5), 'rois')], [false, true]);
+  assert.ok(!has(times(5, (i) => lose({ disc: 'D', a: [1, 10 + i], b: [2, 3] })), 'rois'), 'il faut gagner');
+  assert.deepEqual(['tour', 'chasseur'].map((b) => badges(times(5, (i) => lose({ b: [10 + i] })))[b]?.level), [1, undefined]);
+  assert.equal(badges(times(10, (i) => play({ b: [10 + i] }))).chasseur.level, 2);
+  assert.deepEqual([1, 5].map((n) => badges(times(n, () => play({ prob_a: 0.3 }))).geant.level), [1, 2]);
+  assert.equal(badges(times(50, () => play())).marathon.level, 2);
+
+  // séries : par discipline, sans être coupées par une autre
+  const mixed = [play(), play(), lose({ disc: 'D', a: [1, 4], b: [2, 3] }), play()];
+  assert.deepEqual([has(mixed, 'serieS'), has(mixed, 'feu'), has(mixed, 'serieD')], [true, false, false]);
+  assert.equal(badges([play(), play(), lose(), play()]).serieS.level, 0);
+
+  // semaines : du lundi au dimanche ; une semaine sans match du club ne coupe pas la série
+  const at = (d, o) => play({ played_at: monday + d * DAY, ...o });
+  assert.equal(badges([at(0), at(13), at(14)]).fidele.n, 3);
+  assert.equal(badges([at(0), at(6)]).fidele.n, 1, 'même semaine');
+  assert.equal(badges([at(0), at(7), at(28)]).fidele.n, 3, 'club fermé');
+  assert.equal(badges([at(0), at(7), at(14, { a: [8], b: [9] }), at(21)]).fidele.n, 2, 'le club a joué sans lui');
+  assert.deepEqual((({ fidele, machine }) => [fidele.n, machine.n])(badges([at(0), at(7, { winner: 'B', sets: [[1, 15], [1, 15]] }), at(14)])), [3, 1]);
+
+  // à décrocher une fois
+  assert.deepEqual([has([lose(), play()], 'revanche'), has([lose(), play({ b: [3] })], 'revanche'), has([lose(), play(), play()], 'bete')], [true, false, false]);
+  assert.deepEqual([2, 3].map((n) => has([...times(n, () => lose()), play()], 'bete')), [false, true]);
+  assert.deepEqual([has(times(3, () => play()), 'gloire'), has([at(0), at(0), at(1)], 'gloire')], [true, false]);
+  const three = (d) => [at(0), at(0, { disc: 'D', a: [1, 4], b: [2, 3] }), at(d, { disc: 'M', a: [1, 4], b: [2, 3] })];
+  assert.deepEqual([has(three(0), 'triathlon'), has(three(1), 'triathlon')], [true, false]);
+  const long = play({ sets: [[21, 20], [10, 15], [21, 20]] });
+  assert.deepEqual([has([long], 'bout'), has([long], 'bout', 2), has([long], 'presque', 2), has([long], 'presque')], [true, false, true, false]);
+  assert.ok(!has([play({ sets: [[21, 19], [15, 1]] })], 'bout'));
+  assert.deepEqual([has([play({ sets: [[15, 0], [15, 9]] })], 'roue'), has([play({ sets: [[15, 1], [15, 9]] })], 'roue')], [true, false]);
+  const lift = (d) => [play({ disc: 'D', a: [4, 1], b: [2, 3], cotes: { s: [1, 1, 1, 1], d: d, m: [1, 1, 1, 1] } })];
+  assert.deepEqual([has(lift([900, 1200, 1, 1]), 'ascenseur'), has(lift([900, 1200, 1, 1]), 'ascenseur', 4), has(lift([901, 1200, 1, 1]), 'ascenseur'), has([play({ disc: 'D', a: [1, 4], b: [2, 3] })], 'ascenseur')], [true, false, false, false]);
+  assert.deepEqual([has(times(5, () => lose()), 'coeur'), has(times(6, () => lose()), 'coeur')], [false, true]);
+  assert.equal(new Set(r.BADGES.map((b) => b.id)).size, 28);
 });

@@ -1,4 +1,4 @@
-import { winProbability, pairCote, winPoints, lossPoints, BADGES } from '/scoring.js';
+import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS } from '/scoring.js';
 import { mascot, badgeIcon } from '/art.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -19,7 +19,22 @@ const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOff
 $('#brand').insertAdjacentHTML('afterbegin', mascot(1));
 const LEVELS = [[600, 'Légende du gymnase'], [300, 'Canon à smashs'], [150, 'Machine à lobs'], [50, 'Terreur du filet'], [0, 'Volant tout neuf']];
 const level = (points) => LEVELS.find(([min]) => points >= min)[1];
-const badgeList = (list, got) => `<ul class="badges">${list.map((b) => `<li class="${got.includes(b.id) ? 'got' : ''}">${badgeIcon(b.id)}<span><strong>${b.name}</strong><span class="small">${got.includes(b.id) ? 'Décroché : ' : 'À faire : '}${b.how}</span></span></li>`).join('')}</ul>`;
+const howOf = (b, n) => b.how.replace('#', n).replace(/\b1 fois /, 'une fois ');
+const won = (badges) => badges.filter((b) => b.level);
+/** Badges d'un joueur : les gagnés d'abord, avec le palier atteint et l'avancement vers le suivant. */
+function badgeList(badges) {
+  const mine = new Map(badges.map((b) => [b.id, b]));
+  const item = (b) => {
+    const { level = 0, n = 0 } = mine.get(b.id) || {}, next = b.tiers?.[level];
+    const text = !b.tiers ? `${level ? 'Décroché : ' : 'À faire : '}${b.how}` : next ? `${level ? `Pour l’${TIERS[level].toLowerCase()} : `.replace('l’diamant', 'le diamant') : 'À faire : '}${howOf(b, next)}` : howOf(b, b.tiers.at(-1));
+    return `<li class="${level ? 'got' : ''}">${badgeIcon(b.id, b.tiers ? level : 0)}<span><strong>${b.name}${b.tiers && level ? ` <span class="tier t${level}">${TIERS[level - 1]}</span>` : ''}</strong><span class="small">${text}</span>${next ? `<span class="goal small"><progress max="${next}" value="${n}" aria-label="Avancement"></progress>${n}/${next}</span>` : ''}</span></li>`;
+  };
+  const list = (all) => `<ul class="badges">${all.map(item).join('')}</ul>`, has = (b) => mine.get(b.id)?.level;
+  const got = BADGES.filter(has), left = BADGES.filter((b) => !has(b));
+  return `${got.length ? list(got) : '<p class="soft">Pas encore de badge. Le premier tombe au premier match !</p>'}${left.length ? `<h3>Encore à décrocher</h3>${list(left)}` : ''}`;
+}
+/** Tous les badges et leurs paliers, pour la page des règles. */
+const badgeRules = () => `<ul class="badges">${BADGES.map((b) => `<li class="got">${badgeIcon(b.id)}<span><strong>${b.name}</strong><span class="small">${b.tiers ? `${howOf(b, b.tiers.join(' / '))}` : b.how}</span></span></li>`).join('')}</ul>`;
 
 const meIn = (id) => Number(localStorage.getItem('me' + id)) || null;
 const setMe = (id, p) => (p ? localStorage.setItem('me' + id, p) : localStorage.removeItem('me' + id));
@@ -198,7 +213,7 @@ function board({ c, me, body, reload }) {
   const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
   body.innerHTML = `<div class="row between">${seg('period', [['month', 'Ce mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}</div>` : ''}
-    ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong> ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(p.badges.length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
+    ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong> ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}
     <p><a href="#/points">Comment sont comptés les points ?</a></p>`;
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
@@ -227,7 +242,7 @@ function player({ c, me, byId, body, reload }, pid) {
   const ms = c.matches.filter((m) => [...m.a, ...m.b].includes(p.id));
   body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.stats.points)}</p></div><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${showCote(p, 's')}</b>simple</span><span><b>${showCote(p, 'd')}</b>double</span><span><b>${showCote(p, 'm')}</b>mixte</span></div>
       <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? `Licence ${esc(p.licence)}, <a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">voir sur MyFFBaD</a>.` : ''} Points et victoires : période choisie dans le classement.</p></div></div>
-    <section class="stack"><h2>Badges : ${p.badges.length} sur ${BADGES.length}</h2>${badgeList(BADGES, p.badges)}</section>
+    <section class="stack"><h2>Badges : ${won(p.badges).length} sur ${BADGES.length}</h2>${badgeList(p.badges)}</section>
     ${ms.length ? `<section class="card"><h2>Derniers matchs</h2>${matchList(ms.slice(0, 20), c, byId)}</section>` : ''}
     ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.name)}</section>` : ''}
     ${p.active && c.admin ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
@@ -322,13 +337,14 @@ async function celebrate(before, matchId, meId) {
   const line = mine && !won ? `La revanche est déjà dans l’air. Vous gagnez quand même +${side === 'A' ? m.ptsB : m.ptsA}.` : chance <= 0.3 ? 'Personne ne l’avait vu venir.' : chance >= 0.75 ? 'Sans trembler.' : 'Quel match !';
   const fresh = [...m.a, ...m.b].flatMap((id) => {
     const had = before.players.find((p) => p.id === id)?.badges || [];
-    return byId.get(id).badges.filter((b) => !had.includes(b)).map((b) => ({ who: byId.get(id).name, ...BADGES.find((x) => x.id === b) }));
+    const level = (b) => had.find((x) => x.id === b.id)?.level || 0;
+    return byId.get(id).badges.filter((b) => b.level > level(b)).map((b) => ({ ...BADGES.find((x) => x.id === b.id), who: byId.get(id).name, level: b.level }));
   });
   const d = document.createElement('dialog');
   d.setAttribute('aria-labelledby', 'fin');
   d.innerHTML = `<div class="stack"><h2 id="fin" tabindex="-1" autofocus>${title}</h2><div class="faces">${winners.map((i) => mascot(i, { crown: true })).join('')}</div>
     <p class="gain">${names(winners, byId)} : +${m['pts' + side]}</p><p>${line}</p>
-    ${fresh.length ? `<p><strong>${fresh.length > 1 ? 'Nouveaux badges' : 'Nouveau badge'}</strong></p><ul class="badges">${fresh.map((b) => `<li class="got">${badgeIcon(b.id)}<span><strong>${b.name}</strong><span class="small">${esc(b.who)}</span></span></li>`).join('')}</ul>` : ''}
+    ${fresh.length ? `<p><strong>${fresh.length > 1 ? 'Nouveaux badges' : 'Nouveau badge'}</strong></p><ul class="badges">${fresh.map((b) => `<li class="got">${badgeIcon(b.id, b.tiers ? b.level : 0)}<span><strong>${b.name}${b.tiers ? `, ${TIERS[b.level - 1].toLowerCase()}` : ''}</strong><span class="small">${esc(b.who)}</span></span></li>`).join('')}</ul>` : ''}
     <button class="primary">Au suivant !</button></div>`;
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) for (let i = 0; i < 28; i++) {
     const f = document.createElement('i');
@@ -424,7 +440,7 @@ function points() {
     <section class="card stack"><h2>Toujours les mêmes ?</h2><p>À partir du 3e match entre les mêmes joueurs, dans la même discipline et en moins de 7 jours, les points sont divisés par deux, pour les gagnants comme pour les perdants. Variez les adversaires !</p></section>
     <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. La saison commence le 1er septembre. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même. Les titres suivent les points de cette même période.</p>
       <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min} points</td></tr>`).join('')}</tbody></table></section>
-    <section class="stack"><h2>Les badges à décrocher</h2><p>Ils ne donnent pas de points, juste la gloire. Une fois gagnés, ils restent d’une saison à l’autre.</p>${badgeList(BADGES, [])}</section>
+    <section class="stack"><h2>Les badges à décrocher</h2><p>Ils ne donnent pas de points, juste la gloire. Tous vos matchs comptent, d’une saison à l’autre.</p><p>Quand une règle donne quatre nombres, le badge a quatre paliers : bronze, argent, or et diamant. Pour les semaines de suite, une semaine où personne du club ne joue ne casse pas votre série.</p>${badgeRules()}</section>
     <section class="card stack"><h2>D’où viennent les chances ?</h2><p>La FFBaD indique qu’un écart de 100 points de cote donne 61 % de chances de gagner au mieux classé. Smashboard en déduit une courbe pour les autres écarts : c’est une estimation, pas la formule officielle. Les cotes utilisées sont celles du jour où le match est déclaré. Les points Smashboard ne changent rien à votre vrai classement.</p></section>`;
   const form = $('#sim'), show = () => {
     if (!form.checkValidity()) { $('.odds', form).textContent = 'Une cote va de 400 à 4000.'; return; }

@@ -57,49 +57,120 @@ export function scoreMatches(matches) {
   });
 }
 
+// [id, nom, règle, paliers] ; # est remplacé par le nombre du palier. Sans palier : badge à décrocher une fois.
+export const TIERS = ['Bronze', 'Argent', 'Or', 'Diamant'];
 export const BADGES = [
   ['debut', 'Premier volant', 'Jouer son premier match'],
-  ['geant', 'Tueur de géants', 'Gagner avec 30 % de chances ou moins'],
+  ['marathon', 'Marathonien', 'Jouer # matchs', [25, 50, 100, 200]],
+  ['fidele', 'Fidèle au poste', 'Jouer # semaines de suite', [3, 6, 10, 20]],
+  ['machine', 'Machine de guerre', 'Gagner au moins un match # semaines de suite', [3, 6, 10, 20]],
+  ['papillon', 'Papillon', 'Jouer avec # partenaires différents', [5, 10, 15, 20]],
+  ['tour', 'Tour du club', 'Affronter # adversaires différents', [5, 10, 20, 30]],
+  ['chasseur', 'Chasseur de têtes', 'Battre # adversaires différents', [5, 10, 20, 30]],
+  ['geant', 'Tueur de géants', 'Gagner # fois avec 30 % de chances ou moins', [1, 5, 10, 25]],
+  ['serieS', 'As du simple', 'Gagner # simples de suite', [3, 5, 8, 12]],
+  ['serieD', 'As du double', 'Gagner # doubles de suite', [3, 5, 8, 12]],
+  ['serieM', 'As du mixte', 'Gagner # mixtes de suite', [3, 5, 8, 12]],
   ['feu', 'En feu', 'Gagner 3 matchs de suite'],
   ['mur', 'Le mur', 'Gagner 6 matchs de suite'],
   ['remontada', 'Remontada', 'Gagner après avoir perdu le premier set'],
   ['suspense', 'Sang-froid', 'Gagner le set décisif avec 2 points d’écart ou moins'],
+  ['bout', 'Au bout du suspense', 'Gagner un set 21-20, le score maximal'],
   ['eclair', 'Éclair', 'Gagner un set en laissant 5 points ou moins'],
+  ['roue', 'Roue de vélo', 'Gagner un set 15-0'],
+  ['revanche', 'La revanche', 'Battre un joueur qui vous avait battu la fois d’avant'],
+  ['bete', 'Bête noire vaincue', 'Battre un joueur après 3 défaites de suite contre lui'],
+  ['gloire', 'Jour de gloire', 'Gagner 3 matchs le même jour'],
+  ['triathlon', 'Triathlon', 'Jouer un simple, un double et un mixte le même jour'],
   ['complet', 'Touche-à-tout', 'Gagner en simple, en double et en mixte'],
   ['duo', 'Duo de choc', 'Gagner 5 matchs avec le même partenaire'],
-  ['marathon', 'Marathonien', 'Jouer 25 matchs'],
-].map(([id, name, how]) => ({ id, name, how }));
+  ['rois', 'Faiseur de rois', 'Gagner avec 5 partenaires différents'],
+  ['ascenseur', 'Ascenseur', 'Gagner en paire avec un partenaire coté au moins 300 points de moins que vous'],
+  ['coeur', 'Cœur vaillant', 'Perdre 5 matchs de suite et revenir jouer'],
+  ['presque', 'Si près du but', 'Perdre 20-21 au set décisif'],
+].map(([id, name, how, tiers]) => ({ id, name, how, tiers }));
 
-/** scored : résultat de scoreMatches (ordre chronologique). */
+const dayOf = (t) => Math.floor(t / 864e5);
+const weekOf = (t) => Math.floor((dayOf(t) + 3) / 7); // semaines du lundi au dimanche
+/** Plus longue suite de semaines, parmi celles où le club a joué : une semaine sans aucun match ne casse rien. */
+function longestRun(weeks, clubWeeks) {
+  let best = 0, run = 0;
+  for (const w of clubWeeks) best = Math.max(best, run = weeks.has(w) ? run + 1 : 0);
+  return best;
+}
+
+/**
+ * scored : résultat de scoreMatches (ordre chronologique).
+ * badges : [{ id, n, level }] ; n est l'avancement d'un badge à paliers, level 0 s'il n'est pas encore gagné.
+ */
 export function playerStats(playerId, scored) {
   const s = { played: 0, won: 0, points: 0, streak: 0, badges: [] };
-  const got = new Set(), discs = new Set(), partners = new Map();
+  const got = new Set(), discs = new Set(), partners = new Map(), faced = new Set(), beaten = new Set();
+  const losses = new Map(), days = new Map(), weeks = new Set(), wonWeeks = new Set();
+  const run = { S: 0, D: 0, M: 0 }, best = { S: 0, D: 0, M: 0 };
+  let lost = 0, giants = 0;
   for (const m of scored) {
     const side = m.a.includes(playerId) ? 'A' : m.b.includes(playerId) ? 'B' : null;
     if (!side) continue;
-    const won = m.winner === side;
+    const won = m.winner === side, [mine, others] = side === 'A' ? [m.a, m.b] : [m.b, m.a];
+    const mate = mine.find((id) => id !== playerId), cap = FORMATS[m.target] ?? FORMATS[15];
     s.played++;
     s.points += side === 'A' ? m.ptsA : m.ptsB;
     got.add('debut');
-    if (s.played >= 25) got.add('marathon');
+    if (lost >= 5) got.add('coeur');
+    lost = won ? 0 : lost + 1;
+    others.forEach((id) => faced.add(id));
+    if (mate && !partners.has(mate)) partners.set(mate, 0);
+    weeks.add(weekOf(m.played_at));
+    const day = days.get(dayOf(m.played_at)) || { won: 0, discs: new Set() };
+    days.set(dayOf(m.played_at), day);
+    day.discs.add(m.disc);
+    if (day.discs.size === 3) got.add('triathlon');
     const sets = m.sets.map(([a, b]) => (side === 'A' ? [a, b] : [b, a]));
     if (sets.some(([me, op]) => me > op && op <= 5)) got.add('eclair');
-    if (!won) { s.streak = 0; continue; }
+    if (sets.some(([me, op]) => me > op && op === 0)) got.add('roue');
+    if (sets.some(([me, op]) => me === cap && op === cap - 1)) got.add('bout');
+    if (sets.length === 3 && sets[2][0] === cap - 1 && sets[2][1] === cap) got.add('presque');
+    if (!won) {
+      s.streak = 0;
+      run[m.disc] = 0;
+      others.forEach((id) => losses.set(id, (losses.get(id) || 0) + 1));
+      continue;
+    }
     s.won++;
     s.streak++;
+    best[m.disc] = Math.max(best[m.disc], ++run[m.disc]);
+    wonWeeks.add(weekOf(m.played_at));
+    if (++day.won >= 3) got.add('gloire');
     if (s.streak >= 3) got.add('feu');
     if (s.streak >= 6) got.add('mur');
-    if ((side === 'A' ? m.prob_a : 1 - m.prob_a) <= 0.3) got.add('geant');
+    if ((side === 'A' ? m.prob_a : 1 - m.prob_a) <= 0.3) giants++;
     if (sets[0][0] < sets[0][1]) got.add('remontada');
     if (sets.length === 3 && sets[2][0] - sets[2][1] <= 2) got.add('suspense');
+    for (const id of others) {
+      beaten.add(id);
+      if (losses.get(id) >= 1) got.add('revanche');
+      if (losses.get(id) >= 3) got.add('bete');
+      losses.set(id, 0);
+    }
     discs.add(m.disc);
     if (discs.size === 3) got.add('complet');
-    const mate = (side === 'A' ? m.a : m.b).find((id) => id !== playerId);
     if (mate) {
-      partners.set(mate, (partners.get(mate) || 0) + 1);
+      partners.set(mate, partners.get(mate) + 1);
       if (partners.get(mate) >= 5) got.add('duo');
+      const cotes = m.cotes?.[m.disc.toLowerCase()], ids = [...m.a, ...m.b];
+      const [me, his] = cotes ? [cotes[ids.indexOf(playerId)], cotes[ids.indexOf(mate)]] : [];
+      if (me && his && me - his >= 300) got.add('ascenseur');
     }
   }
-  s.badges = BADGES.filter((b) => got.has(b.id)).map((b) => b.id);
+  if ([...partners.values()].filter(Boolean).length >= 5) got.add('rois');
+  const clubWeeks = weeks.size ? [...new Set(scored.map((m) => weekOf(m.played_at)))].sort((x, y) => x - y) : [];
+  const count = {
+    marathon: s.played, fidele: longestRun(weeks, clubWeeks), machine: longestRun(wonWeeks, clubWeeks),
+    papillon: partners.size, tour: faced.size, chasseur: beaten.size, geant: giants, serieS: best.S, serieD: best.D, serieM: best.M,
+  };
+  for (const { id, tiers } of BADGES) {
+    if (!tiers) { if (got.has(id)) s.badges.push({ id, level: 1 }); } else if (count[id]) s.badges.push({ id, n: count[id], level: tiers.filter((t) => count[id] >= t).length });
+  }
   return s;
 }
