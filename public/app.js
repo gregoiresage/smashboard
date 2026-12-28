@@ -1,4 +1,4 @@
-import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS } from '/scoring.js';
+import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS } from '/scoring.js';
 import { mascot, badgeIcon, discIcon } from '/art.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -222,13 +222,33 @@ function board({ c, me, body, reload }) {
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
 }
 
-const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
-function matchList(ms, c, byId) {
-  const line = (m, side) => { const win = m.winner === side, ids = side === 'A' ? m.a : m.b, k = side === 'A' ? 0 : 1; return `<span class="faces">${ids.map((i) => mascot(i)).join('')}</span><span class="${win ? 'win' : 'lost'}">${names(ids, byId)}</span><span class="score ${win ? 'win' : 'lost'}">${m.sets.map((s) => String(s[k]).padStart(2, '\u2007')).join('  ')}  +${m['pts' + side]}</span>`; };
-  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${DISC[m.disc]}, ${fmtDate(m.played_at)}, déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}</li>`).join('')}</ul>`;
+/** Réactions d'un match : celles reçues, puis le bouton qui ouvre le choix et montre qui a réagi. */
+function reactions(m, me, byId, open) {
+  const by = (k) => m.reactions.filter((r) => r[1] === k).map((r) => r[0]), mine = m.reactions.find((r) => r[0] === me?.id)?.[1];
+  const got = REACTIONS.filter(([k]) => by(k).length), who = (k) => by(k).map((i) => esc(byId.get(i).name)).join(', ');
+  const chip = ([k, icon, label]) => `<button type="button" data-react="${k}" aria-pressed="${k === mine}" title="${who(k)}" aria-label="${label}, ${by(k).length}">${icon} ${by(k).length}</button>`;
+  return `${got.map(chip).join('')}<button type="button" data-open aria-expanded="${open}">${open ? 'Fermer' : mine ? 'Changer' : 'Réagir'}</button>
+    ${open ? `<div class="palette" role="group" aria-label="Choisir une réaction">${REACTIONS.map(([k, icon, label]) => `<button type="button" data-react="${k}" aria-pressed="${k === mine}" title="${label}" aria-label="${label}">${icon}</button>`).join('')}</div>${got.length ? `<p class="small soft">${got.map(([k, icon]) => `${icon} ${who(k)}`).join('<br>')}</p>` : ''}` : ''}`;
 }
-function matches({ c, byId, body }) {
-  body.innerHTML = c.matches.length ? `<div class="card">${matchList(c.matches, c, byId)}</div>` : `<div class="card who">${mascot(3)}<div class="stack"><h2>Silence dans le gymnase</h2><p class="soft">Aucun match déclaré pour l’instant. Qui se lance ?</p></div></div>`;
+function bindReactions({ c, me, byId, body }) {
+  if (!me) return;
+  $$('.reacts', body).forEach((box) => box.addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const m = c.matches.find((x) => x.id === Number(box.dataset.match)), draw = (open) => { box.innerHTML = reactions(m, me, byId, open); };
+    if ('open' in b.dataset) { draw(b.getAttribute('aria-expanded') !== 'true'); $('[data-open]', box).focus(); return; }
+    $$('button', box).forEach((x) => (x.disabled = true));
+    try { m.reactions = (await api('POST', `/clubs/${c.id}/matches/${m.id}/reaction`, { me: me.id, kind: b.getAttribute('aria-pressed') === 'true' ? '' : b.dataset.react })).reactions; } catch (x) { toast(x.message); }
+    draw(false); $('[data-open]', box).focus();
+  }));
+}
+const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
+function matchList(ms, c, byId, me) {
+  const line = (m, side) => { const win = m.winner === side, ids = side === 'A' ? m.a : m.b, k = side === 'A' ? 0 : 1; return `<span class="faces">${ids.map((i) => mascot(i)).join('')}</span><span class="${win ? 'win' : 'lost'}">${names(ids, byId)}</span><span class="score ${win ? 'win' : 'lost'}">${m.sets.map((s) => String(s[k]).padStart(2, '\u2007')).join('  ')}  +${m['pts' + side]}</span>`; };
+  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${DISC[m.disc]}, ${fmtDate(m.played_at)}, déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
+}
+function matches({ c, me, byId, body }) {
+  body.innerHTML = c.matches.length ? `<div class="card">${matchList(c.matches, c, byId, me)}</div>` : `<div class="card who">${mascot(3)}<div class="stack"><h2>Silence dans le gymnase</h2><p class="soft">Aucun match déclaré pour l’instant. Qui se lance ?</p></div></div>`;
+  bindReactions({ c, me, byId, body });
 }
 
 function players({ c, body }) {
@@ -245,11 +265,12 @@ function player({ c, me, byId, body, reload }, pid) {
   body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><span><b>${showCote(p, 's')}</b>simple</span><span><b>${showCote(p, 'd')}</b>double</span><span><b>${showCote(p, 'm')}</b>mixte</span></div>
       <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? `Licence ${esc(p.licence)}, <a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">voir sur MyFFBaD</a>.` : ''} Points et victoires : période choisie dans le classement.</p></div></div>
     <section class="stack"><h2>Badges : ${won(p.badges).length} sur ${BADGES.length}</h2>${badgeList(p.badges)}</section>
-    ${ms.length ? `<section class="card"><h2>Derniers matchs</h2>${matchList(ms.slice(0, 20), c, byId)}</section>` : ''}
+    ${ms.length ? `<section class="card"><h2>Derniers matchs</h2>${matchList(ms.slice(0, 20), c, byId, me)}</section>` : ''}
     ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.name)}</section>` : ''}
     ${p.active && c.admin ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
     <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
   if ($('#find')) bindFinder(c, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); }, { link: true });
+  bindReactions({ c, me, byId, body });
   if ($('#edit')) onSubmit($('#edit'), async (f) => { await api('PATCH', `/clubs/${c.id}/players/${p.id}`, f); toast('Cotes enregistrées. Elles comptent pour les prochains matchs.'); await reload(); });
   onClick('#switch', () => { setMe(c.id, null); location.hash = `#/club/${c.id}`; });
   onClick('#del', async () => { if (!confirm(`Retirer ${p.name} ? Ses matchs restent, sans son nom. C’est définitif.`)) return; await api('DELETE', `/clubs/${c.id}/players/${p.id}`); location.hash = `#/club/${c.id}/joueurs`; });
@@ -416,7 +437,7 @@ function infos() {
     <section class="card stack"><h2>Hébergement</h2><p>Site : Render Services, Inc., 525 Brannan Street, Suite 300, San Francisco, CA 94107, États-Unis. Téléphone : +1 415-319-8186.</p><p>Base de données : <a href="https://turso.tech" target="_blank" rel="noopener">Turso</a>, qui fait partie de Supabase.</p></section>
     <section class="card stack"><h2>Données enregistrées</h2><ul>
       <li>Joueurs : nom, tableau (femme ou homme), cotes et, si le joueur est relié à MyFFBaD, numéro de licence.</li>
-      <li>Matchs : joueurs, score, date et nom de la personne qui a déclaré le match.</li>
+      <li>Matchs : joueurs, score, date, nom de la personne qui a déclaré le match, et réactions des joueurs.</li>
       <li>Messages au créateur et demandes de mot de passe perdu : nom, e-mail ou téléphone, et texte.</li></ul>
       <p>Si le créateur a indiqué le code FFBaD du club, le site garde aussi la liste de ses joueurs publiée sur MyFFBaD (nom, sexe, licence, classement, catégorie d’âge), pour pouvoir les ajouter. Elle est visible par toute personne qui a le code du club, sans les licences. La catégorie d’âge sert à signaler les mineurs et à empêcher leur ajout. Cette liste est effacée si le club est supprimé.</p>
       <p>Les noms, sexes, licences et cotes peuvent être lus sur les pages publiques de <a href="https://www.myffbad.fr" target="_blank" rel="noopener">MyFFBaD</a> : à la création du club, quand le créateur resynchronise la liste, quand on ajoute un joueur, puis quand il joue un match. Le site ne reprend ni les e-mails, ni les téléphones, ni les photos.</p>

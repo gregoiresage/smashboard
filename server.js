@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS players_club ON players(club_id);
 CREATE TABLE IF NOT EXISTS matches(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), disc TEXT NOT NULL CHECK(disc IN ('S','D','M')), a1 INTEGER NOT NULL REFERENCES players(id), a2 INTEGER REFERENCES players(id), b1 INTEGER NOT NULL REFERENCES players(id), b2 INTEGER REFERENCES players(id), sets TEXT NOT NULL, target INTEGER NOT NULL, winner TEXT NOT NULL, prob_a REAL NOT NULL, author TEXT NOT NULL, session TEXT NOT NULL, played_at INTEGER NOT NULL, created_at INTEGER NOT NULL, cotes TEXT);
 CREATE INDEX IF NOT EXISTS matches_club ON matches(club_id);
+CREATE TABLE IF NOT EXISTS reactions(match_id INTEGER NOT NULL REFERENCES matches(id), player_id INTEGER NOT NULL REFERENCES players(id), club_id INTEGER NOT NULL REFERENCES clubs(id), kind TEXT NOT NULL, PRIMARY KEY(match_id,player_id));
+CREATE INDEX IF NOT EXISTS reactions_club ON reactions(club_id);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, contact TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
 `;
 
@@ -227,7 +229,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     return hashPassword(pw);
   };
   const wipeClub = (id) => batch([
-    ...['matches', 'messages', 'sessions', 'players', 'roster', 'resets', 'support'].map((t) => [`DELETE FROM ${t} WHERE club_id=?`, id]),
+    ...['reactions', 'matches', 'messages', 'sessions', 'players', 'roster', 'resets', 'support'].map((t) => [`DELETE FROM ${t} WHERE club_id=?`, id]),
     ['DELETE FROM clubs WHERE id=?', id],
   ]);
 
@@ -531,12 +533,14 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         count: (await one('SELECT COUNT(*) n FROM players WHERE club_id=? AND active=1', club.id)).n,
       };
       if (!session) return base; // les noms et résultats restent dans le club
-      const [matches, players, messages, ages] = await Promise.all([
+      const [matches, players, messages, ages, reactions] = await Promise.all([
         all('SELECT * FROM matches WHERE club_id=?', club.id),
         all('SELECT * FROM players WHERE club_id=? ORDER BY name COLLATE NOCASE', club.id),
         session.admin ? all('SELECT id,name,contact,body,created_at FROM messages WHERE club_id=? ORDER BY id DESC', club.id) : [],
         all('SELECT licence,category FROM roster WHERE club_id=?', club.id),
+        all('SELECT match_id,player_id,kind FROM reactions WHERE club_id=? ORDER BY rowid', club.id),
       ]);
+      const reacted = Map.groupBy(reactions, (r) => r.match_id);
       const age = new Map(ages.map((r) => [r.licence, minorOf(r.category)]));
       const scored = rules.scoreMatches(matches.map(shapeMatch));
       const disc = query.get('disc'), from = periodStart(query.get('period'));
@@ -549,7 +553,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
           verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, licence: p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
           stats: rules.playerStats(p.id, shown), season: rules.playerStats(p.id, season).points, badges: rules.playerStats(p.id, scored).badges,
         })),
-        matches: scored.slice(-200).reverse().map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token })),
+        matches: scored.slice(-200).reverse().map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token, reactions: (reacted.get(m.id) || []).map((r) => [r.player_id, r.kind]) })),
         messages,
       };
     }],
@@ -633,6 +637,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       await batch([
         ["UPDATE players SET active=0,licence=NULL,ffbad_id=NULL,name='Ancien joueur' WHERE id=?", p.id],
         ["UPDATE matches SET author='Ancien joueur' WHERE club_id=? AND author=?", params[0], p.name],
+        ['DELETE FROM reactions WHERE player_id=?', p.id],
       ]);
       return {};
     }],
@@ -654,8 +659,23 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     }],
 
     ['DELETE', /^\/api\/clubs\/(\d+)\/matches\/(\d+)$/, 'member', async ({ params, session }) => {
-      await run('DELETE FROM matches WHERE id=?', (await editable(params, session)).id);
+      const { id } = await editable(params, session);
+      await batch([['DELETE FROM reactions WHERE match_id=?', id], ['DELETE FROM matches WHERE id=?', id]]);
       return {};
+    }],
+
+    // Une réaction par joueur et par match ; `kind` vide l'enlève.
+    ['POST', /^\/api\/clubs\/(\d+)\/matches\/(\d+)\/reaction$/, 'member', async ({ params, body, session }) => {
+      const key = 'react:' + session.token;
+      limit(key, 100); hit(key);
+      const me = (await getPlayer(body.me, params[0])) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
+      const m = (await one('SELECT id FROM matches WHERE id=? AND club_id=?', params[1], params[0])) || fail(404, 'Match introuvable.');
+      if (body.kind && !rules.REACTIONS.some(([id]) => id === body.kind)) fail(400, 'Réaction inconnue.');
+      await batch([
+        ['DELETE FROM reactions WHERE match_id=? AND player_id=?', m.id, me.id],
+        ...(body.kind ? [['INSERT INTO reactions(match_id,player_id,club_id,kind) VALUES(?,?,?,?)', m.id, me.id, params[0], body.kind]] : []),
+      ]);
+      return { reactions: (await all('SELECT player_id,kind FROM reactions WHERE match_id=? ORDER BY rowid', m.id)).map((r) => [r.player_id, r.kind]) };
     }],
   ];
 

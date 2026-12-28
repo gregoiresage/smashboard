@@ -236,17 +236,27 @@ test('parcours complet', async (t) => {
   await owner('POST', `/clubs/${id}/code`);
   assert.equal((await ana('GET', `/clubs/${id}`)).member, false, 'ancien accès coupé');
   assert.equal((await owner('GET', `/clubs/${id}`)).admin, true);
+  // réactions : une par joueur, modifiable, annulable
+  await ana('POST', '/join', { code: (await owner('GET', `/clubs/${id}`)).code });
+  const react = (who, me, kind, match = mid) => who('POST', `/clubs/${id}/matches/${match}/reaction`, { me, kind });
+  assert.deepEqual((await react(ana, anaId, 'feu')).reactions, [[anaId, 'feu']]);
+  assert.deepEqual((await react(owner, lea, 'rire')).reactions, [[anaId, 'feu'], [lea, 'rire']]);
+  assert.equal((await react(ana, anaId, 'choc')).reactions.length, 2, 'remplacée');
+  assert.deepEqual((await owner('GET', `/clubs/${id}`)).matches.find((m) => m.id === mid).reactions.sort(), [[anaId, 'choc'], [lea, 'rire']].sort());
+  assert.deepEqual((await react(ana, anaId, '')).reactions, [[lea, 'rire']], 'annulée');
+  assert.deepEqual([(await react(stranger, lea, 'feu')).status, (await react(ana, anaId, '<b>')).status, (await react(ana, 99999, 'feu')).status, (await react(ana, anaId, 'feu', 99999)).status], [401, 400, 400, 404]);
   assert.equal((await owner('DELETE', `/clubs/${id}/matches/${mid}`)).status, 200);
+  assert.equal((await db.execute('SELECT * FROM reactions')).rows.length, 0, 'effacées avec le match');
 
   const other = race.find((r) => r.id).id;
   const { code: fresh } = await owner('GET', `/clubs/${id}`);
   await ana('POST', '/join', { code: fresh });
-  await ana('POST', `/clubs/${id}/matches`, match);
+  await react(ana, anaId, 'feu', (await ana('POST', `/clubs/${id}/matches`, match)).id);
   assert.equal((await ana('DELETE', `/clubs/${id}`, { password: 'motdepasse-test' })).status, 403, 'membre');
   assert.equal((await owner('DELETE', `/clubs/${id}`, { password: 'faux' })).status, 401);
   assert.equal((await owner('GET', `/clubs/${id}`)).count, 3, 'rien effacé');
   assert.equal((await owner('DELETE', `/clubs/${id}`, { password: 'motdepasse-test' })).status, 200);
-  for (const t of ['matches', 'messages', 'sessions', 'players']) assert.equal((await db.execute(`SELECT * FROM ${t} WHERE club_id=${id}`)).rows.length, 0, t);
+  for (const t of ['reactions', 'matches', 'messages', 'sessions', 'players']) assert.equal((await db.execute(`SELECT * FROM ${t} WHERE club_id=${id}`)).rows.length, 0, t);
   assert.equal((await ana('GET', `/clubs/${id}`)).status, 404);
   assert.equal((await stranger('GET', `/clubs/${other}`)).count, 1, 'autre club intact');
 });
