@@ -17,8 +17,8 @@ const niceCode = (c) => c.slice(0, 4) + '-' + c.slice(4);
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
 $('#brand').insertAdjacentHTML('afterbegin', mascot(1));
-// Repère : 2 séances par semaine et 2 ou 3 matchs par séance, une victoire sur deux, font environ 4 800 points en 52 semaines, 4 000 de septembre à juin.
-const LEVELS = [[5000, 'Légende du gymnase'], [2500, 'Canon à smashs'], [1000, 'Machine à lobs'], [250, 'Terreur du filet'], [0, 'Volant tout neuf']];
+// Repère : 2 séances par semaine et 2 ou 3 matchs par séance, une victoire sur deux, font environ 4 000 points de septembre à juin.
+const LEVELS = [[4000, 'Légende du gymnase'], [2000, 'Canon à smashs'], [800, 'Machine à lobs'], [200, 'Terreur du filet'], [0, 'Volant tout neuf']];
 const level = (points) => LEVELS.find(([min]) => points >= min)[1];
 const howOf = (b, n) => b.how.replace('#', n).replace(/\b1 fois /, 'une fois ');
 const won = (badges) => badges.filter((b) => b.level);
