@@ -1,5 +1,5 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS } from '/scoring.js';
-import { mascot, badgeIcon } from '/art.js';
+import { mascot, badgeIcon, discIcon } from '/art.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -209,7 +209,7 @@ function whoAmI(c) {
 }
 
 function board({ c, me, body, reload }) {
-  const seg = (key, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${view[key] === v}">${l}</button>`).join('')}</div>`;
+  const seg = (key, opts) => `<div class="seg ${key === 'disc' ? 'discs' : ''}" role="group">${opts.map(([v, l]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${view[key] === v}">${key === 'disc' ? discIcon(v) : ''}${l}</button>`).join('')}</div>`;
   const ranked = c.players.filter((p) => p.active && p.stats.played).sort((a, b) => b.stats.points - a.stats.points || b.stats.won / b.stats.played - a.stats.won / a.stats.played);
   ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
@@ -264,7 +264,7 @@ function matchForm({ c, me, byId, body }, mid) {
   const options = (v) => `<option value="">Choisir</option>` + c.players.filter((p) => p.active || p.id === v).map((p) => `<option value="${p.id}" ${p.id === v ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const pick = (k, label) => `<label>${label}<select name="${k}" required>${options(sel[k])}</select></label>`;
   body.innerHTML = `<form class="card stack"><h2>${old ? 'Corriger le match' : 'Déclarer un match'}</h2>
-    <div class="seg" role="group" aria-label="Discipline">${Object.entries(DISC).map(([k, l]) => `<button type="button" data-d="${k}">${l}</button>`).join('')}</div>
+    <div class="seg discs" role="group" aria-label="Discipline">${Object.entries(DISC).map(([k, l]) => `<button type="button" data-d="${k}">${discIcon(k)}${l}</button>`).join('')}</div>
     <div class="court"><div class="lines halves"><div id="A"></div><div id="B"></div></div><p class="odds" aria-live="polite"></p></div>
     <div id="cotes"></div>
     <div><h2>Score</h2><p class="soft small">2 sets gagnants de ${old?.target || 15} points.</p></div>
