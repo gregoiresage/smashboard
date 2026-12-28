@@ -121,6 +121,7 @@ test('parcours complet', async (t) => {
   assert.equal((await ana('POST', '/join', { code: code.slice(0, 4).toLowerCase() + '-' + code.slice(4) })).id, id);
   await bob('POST', '/join', { code });
   const anaId = (await ana('POST', `/clubs/${id}/players`, { name: 'Ana', gender: 'F', cote_s: 1400 })).id;
+  assert.deepEqual((({ cote_s, at_s }) => [cote_s, at_s])((await ana('GET', `/clubs/${id}`)).players.find((p) => p.id === anaId)), [400, 0], 'cote choisie par un membre : ignorée');
   assert.equal((await owner('POST', `/clubs/${id}/import`, { players: [] })).status, 404, 'import CSV retiré');
   assert.equal((await owner('PATCH', `/clubs/${id}/players/${anaId}`, { gender: 'F', cote_s: 1500 })).status, 200);
   assert.equal((await owner('POST', `/clubs/${id}/players`, { name: 'Max', gender: 'H' })).status, 200);
@@ -146,19 +147,23 @@ test('parcours complet', async (t) => {
 
   // cotes vérifiées pendant la déclaration
   const before = (await bob('GET', `/clubs/${id}`)).players;
-  const { id: m2 } = await bob('POST', `/clubs/${id}/matches`, { ...match, cotes: { [lea]: 1500, [anaId]: before.find((p) => p.id === anaId).cote_s } });
+  assert.equal((await bob('POST', `/clubs/${id}/matches`, { ...match, cotes: { [lea]: 1500 } })).status, 403, 'cote : créateur seulement');
+  assert.equal((await ana('PATCH', `/clubs/${id}/matches/${mid}`, { ...match, sets: [[10, 21], [12, 21]], cotes: { [lea]: 1500 } })).status, 403);
+  assert.equal((await bob('PATCH', `/clubs/${id}/players/${anaId}`, { gender: 'F', cote_s: 3000 })).status, 403);
+  assert.deepEqual((await bob('GET', `/clubs/${id}`)).players, before, 'rien changé');
+  const { id: m2 } = await owner('POST', `/clubs/${id}/matches`, { ...match, cotes: { [lea]: 1500, [anaId]: before.find((p) => p.id === anaId).cote_s } });
   view = await bob('GET', `/clubs/${id}`);
   const now = (pid) => view.players.find((p) => p.id === pid);
   assert.equal(now(lea).cote_s, 1500);
-  assert.equal(now(lea).verified, false, 'modifiée par un membre');
+  assert.equal(now(lea).verified, true, 'fixée par le créateur');
   assert.equal(now(anaId).verified, true, 'confirmée sans changement');
   assert.ok(now(lea).at_s > now(lea).at_d, 'seule la discipline jouée est datée');
   assert.equal(view.matches.find((m) => m.id === m2).prob_a, 0.5);
-  assert.equal((await bob('POST', `/clubs/${id}/matches`, { ...match, cotes: { [lea]: 99999 } })).status, 400);
+  assert.equal((await owner('POST', `/clubs/${id}/matches`, { ...match, cotes: { [lea]: 99999 } })).status, 400);
   assert.equal((await bob('GET', `/clubs/${id}`)).matches.length, 2, 'cote invalide : rien enregistré');
-  await bob('PATCH', `/clubs/${id}/matches/${m2}`, { ...match, cotes: { [lea]: 1400 } });
+  await owner('PATCH', `/clubs/${id}/matches/${m2}`, { ...match, cotes: { [lea]: 1400 } });
   assert.ok((await bob('GET', `/clubs/${id}`)).matches.find((m) => m.id === m2).prob_a < 0.5, 'recalcul à la correction');
-  await bob('DELETE', `/clubs/${id}/matches/${m2}`);
+  await owner('DELETE', `/clubs/${id}/matches/${m2}`);
 
   // chaque match garde les cotes de ses joueurs : on peut tout recalculer
   const kept = (await db.execute('SELECT * FROM matches ORDER BY id')).rows;
@@ -188,7 +193,7 @@ test('parcours complet', async (t) => {
   assert.deepEqual([twin.status, twin.club_id], [409, id], 'même code : même club');
 
   // la licence ne se saisit pas
-  await ana('PATCH', `/clubs/${id}/players/${anaId}`, { gender: 'F', cote_s: 1500, licence: '01234567' });
+  await owner('PATCH', `/clubs/${id}/players/${anaId}`, { gender: 'F', cote_s: 1500, licence: '01234567' });
   assert.equal((await db.execute(`SELECT licence FROM players WHERE id=${anaId}`)).rows[0].licence, null, 'licence envoyée : ignorée');
 
   await stranger('POST', `/clubs/${id}/contact`, { name: 'Zoé', contact: 'zoe@example.org', message: 'Le code ?' });

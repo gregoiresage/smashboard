@@ -125,9 +125,9 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
 
   const getClub = async (id) => (await one('SELECT * FROM clubs WHERE id=?', id)) || fail(404, 'Ce club n’a pas de leaderboard.');
   const getPlayer = (id, clubId) => one('SELECT * FROM players WHERE id=? AND club_id=? AND active=1', Number(id) || 0, clubId);
-  const addPlayer = (clubId, name, p, verified) =>
+  const addPlayer = (clubId, name, p, admin) =>
     ['INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,?,?,?)',
-      clubId, name, p.gender, p.s, p.d, p.m, verified ? 1 : 0, Date.now()];
+      clubId, name, p.gender, p.s, p.d, p.m, admin ? 1 : 0, admin ? Date.now() : 0]; // cote_at 0 : cotes inconnues
   /** Lit les cotes officielles d'un joueur et renvoie la requête qui met sa fiche à jour. */
   async function officialUpdate(playerId, ref) {
     const r = await ffbad.ranking(ref);
@@ -233,7 +233,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   };
 
   /**
-   * Vérifie et calcule un match. `body.cotes` ({id: cote}) porte les cotes vérifiées pendant la déclaration :
+   * Vérifie et calcule un match. `body.cotes` ({id: cote}) porte les cotes vérifiées par le créateur pendant la déclaration :
    * elles servent au calcul et mettent à jour les fiches (requêtes `updates`, à jouer avec le match).
    * `old` garde la probabilité d'origine si ni les joueurs ni les cotes n'ont changé.
    */
@@ -256,10 +256,11 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     for (const p of [...A, ...B]) {
       const given = body.cotes?.[p.id];
       if (given == null || given === '') {
-        if (!(p[at] ?? p.cote_at) && !old) fail(400, `La cote de ${p.name} n’est pas encore connue : indiquez-la.`);
+        if (!(p[at] ?? p.cote_at) && !old) fail(400, session.admin ? `La cote de ${p.name} n’est pas encore connue : indiquez-la.` : `La cote de ${p.name} n’est pas encore connue. Le créateur du club doit l’indiquer.`);
         continue;
       }
-      const value = cote(given), verified = value === p[col] ? p.verified : session.admin;
+      if (!session.admin) fail(403, 'Seul le créateur du club peut modifier les cotes.');
+      const value = cote(given), verified = 1;
       updates.push([`UPDATE players SET ${col}=?,${at}=?,verified=? WHERE id=?`, value, Date.now(), verified, p.id]);
       p[col] = value;
     }
@@ -440,10 +441,11 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       };
     }],
 
-    ['POST', /^\/api\/clubs\/(\d+)\/players$/, 'member', async ({ params, body }) => {
+    ['POST', /^\/api\/clubs\/(\d+)\/players$/, 'member', async ({ params, body, session }) => {
       const name = str(body.name, 'Nom', 60, 2);
       if (await nameTaken(params[0], name)) fail(409, 'Ce nom est déjà dans la liste.');
-      const id = await run(...addPlayer(params[0], name, profile(body), false));
+      // seul le créateur fixe des cotes
+      const id = await run(...addPlayer(params[0], name, profile(session.admin ? body : { gender: body.gender }), session.admin));
       await linkByName(params[0]);
       return { id };
     }],
@@ -512,7 +514,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       return { added: queries.length };
     }],
 
-    ['PATCH', /^\/api\/clubs\/(\d+)\/players\/(\d+)$/, 'member', async ({ params, body, session }) => {
+    ['PATCH', /^\/api\/clubs\/(\d+)\/players\/(\d+)$/, 'admin', async ({ params, body, session }) => {
       const p = (await getPlayer(params[1], params[0])) || fail(404, 'Joueur introuvable.');
       const n = profile(body);
       await run('UPDATE players SET gender=?,cote_s=?,cote_d=?,cote_m=?,verified=?,cote_at=?,at_s=NULL,at_d=NULL,at_m=NULL WHERE id=?', n.gender, n.s, n.d, n.m, session.admin, Date.now(), p.id);
