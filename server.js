@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { createClient } from '@libsql/client';
 import * as rules from './scoring.js';
 import * as publicClubs from './clubs-api.js';
+import * as myffbad from './ffbad.js';
 
 const scrypt = promisify(scryptCb);
 const DAY = 864e5;
@@ -73,7 +74,7 @@ async function checkPassword(pw, stored) {
 }
 
 /** Base : `url` désigne Turso (libsql://…) ou un fichier local (file:…). */
-export async function createApp({ url = 'file:data/smashboard.db', authToken, client, clubsApi = publicClubs, production = false } = {}) {
+export async function createApp({ url = 'file:data/smashboard.db', authToken, client, clubsApi = publicClubs, ffbad = myffbad, production = false } = {}) {
   if (!client && url === 'file:data/smashboard.db') mkdirSync('data', { recursive: true });
   const db = client || createClient({ url, authToken });
   await db.executeMultiple(SCHEMA);
@@ -192,17 +193,22 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['GET', /^\/api\/search$/, null, async ({ query }) => {
       const q = str(query.get('q'), 'Recherche', 80, 2);
       const like = '%' + clubKey(q, '').replace(/ /g, '%') + '%';
-      const local = await all('SELECT id,siren,name,city,postcode FROM clubs WHERE key LIKE ? OR lower(city) LIKE ? LIMIT 20', like, '%' + q.toLowerCase() + '%');
-      let found = [], apiDown = false;
-      try { found = await clubsApi.searchClubs(q); } catch (e) { apiDown = true; console.error(e.message); }
+      const local = await all('SELECT id,siren,ffbad_code,name,city,postcode FROM clubs WHERE key LIKE ? OR lower(city) LIKE ? OR ffbad_code=? LIMIT 20', like, '%' + q.toLowerCase() + '%', q.toUpperCase());
+      // MyFFBaD d'abord ; s'il ne répond pas, l'annuaire de l'État.
+      let found = [], source = 'ffbad';
+      try { found = await ffbad.searchClubs(q); } catch (e) {
+        console.error('clubs :', e.message);
+        source = 'etat';
+        try { found = await clubsApi.searchClubs(q); } catch (e2) { source = null; console.error(e2.message); }
+      }
       const results = local.map((c) => ({ ...c, club_id: c.id }));
       const keys = found.map((c) => clubKey(c.name, c.postcode)), marks = found.map(() => '?').join();
-      const known = found.length ? await all(`SELECT id,siren,key FROM clubs WHERE siren IN (${marks}) OR key IN (${marks})`, ...found.map((c) => c.siren), ...keys) : [];
+      const known = found.length ? await all(`SELECT id,siren,key,ffbad_code FROM clubs WHERE siren IN (${marks}) OR key IN (${marks}) OR ffbad_code IN (${marks})`, ...found.map((c) => c.siren ?? null), ...keys, ...found.map((c) => c.ffbad_code ?? null)) : [];
       found.forEach((c, i) => {
-        const id = known.find((k) => k.siren === c.siren || k.key === keys[i])?.id ?? null;
+        const id = known.find((k) => (c.siren && k.siren === c.siren) || (c.ffbad_code && k.ffbad_code === c.ffbad_code) || k.key === keys[i])?.id ?? null;
         if (!id || !results.some((r) => r.club_id === id)) results.push({ ...c, club_id: id });
       });
-      return { results, apiDown };
+      return { results, source };
     }],
 
     ['POST', /^\/api\/clubs$/, null, async ({ body, res, ip }) => {
@@ -211,8 +217,13 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const me = profile(body);
       const pw = String(body.password || '');
       if (pw.length < 10 || pw.length > 200) fail(400, 'Le mot de passe doit faire au moins 10 caractères.');
-      let info;
-      if (body.siren) {
+      let info, ffbadCode = ffbadCodeOf(body.ffbad_code);
+      if (body.from === 'ffbad') {
+        let list;
+        try { list = await ffbad.searchClubs(ffbadCode || ''); } catch { fail(502, 'MyFFBaD ne répond pas. Réessayez plus tard ou ajoutez le club à la main.'); }
+        info = list.find((c) => c.ffbad_code === ffbadCode) || fail(404, 'Club introuvable sur MyFFBaD.');
+        info = { ...info, siren: null };
+      } else if (body.siren) {
         if (!/^\d{9}$/.test(body.siren)) fail(400, 'Numéro de club invalide.');
         try { info = await clubsApi.clubBySiren(body.siren); } catch { fail(502, 'L’annuaire des clubs ne répond pas. Réessayez dans un instant.'); }
         if (!info) fail(404, 'Club introuvable dans l’annuaire.');
@@ -220,10 +231,9 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         info = { siren: null, name: str(body.name, 'Nom du club', 120, 3), city: str(body.city, 'Ville', 80), postcode: str(body.postcode, 'Code postal', 5) };
         if (!/^\d{5}$/.test(info.postcode)) fail(400, 'Le code postal comporte 5 chiffres.');
       }
-      const ffbad = ffbadCodeOf(body.ffbad_code);
       const pass = await hashPassword(pw);
       const key = clubKey(info.name, info.postcode);
-      const findClub = () => one('SELECT id FROM clubs WHERE key=? OR siren=? OR ffbad_code=?', key, info.siren, ffbad);
+      const findClub = () => one('SELECT id FROM clubs WHERE key=? OR siren=? OR ffbad_code=?', key, info.siren, ffbadCode);
       const refuse = (c) => fail(409, 'Ce club a déjà un leaderboard.', { club_id: c.id });
       const existing = await findClub();
       if (existing) refuse(existing);
@@ -233,7 +243,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       let r;
       try {
         r = await batch([
-          ['INSERT INTO clubs(siren,name,city,postcode,key,code,admin_pass,created_at,ffbad_code) VALUES(?,?,?,?,?,?,?,?,?)', info.siren, info.name, info.city, info.postcode, key, code, pass, Date.now(), ffbad],
+          ['INSERT INTO clubs(siren,name,city,postcode,key,code,admin_pass,created_at,ffbad_code) VALUES(?,?,?,?,?,?,?,?,?)', info.siren, info.name, info.city, info.postcode, key, code, pass, Date.now(), ffbadCode],
           [sql.replace('VALUES(?', 'VALUES((SELECT id FROM clubs WHERE code=?)'), code, ...args],
         ]);
       } catch (e) {

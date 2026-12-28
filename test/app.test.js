@@ -27,7 +27,9 @@ test('3e match identique en 7 jours : points divisés par deux', () => {
 
 test('parcours complet', async (t) => {
   const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, name: 'BAD TEST', city: 'BREST', postcode: '29200' }) };
-  const { server, db } = await createApp({ url: ':memory:', clubsApi });
+  let ffbadDown = true;
+  const ffbad = { searchClubs: async () => { if (ffbadDown) throw new Error('en panne (voulu)'); return [{ ffbad_id: '9', ffbad_code: 'TST29', name: 'CLUB FFBAD', city: 'QUIMPER', postcode: '29000' }]; } };
+  const { server, db } = await createApp({ url: ':memory:', clubsApi, ffbad });
   await new Promise((ok) => server.listen(0, ok));
   t.after(() => server.close());
   const device = () => {
@@ -51,6 +53,14 @@ test('parcours complet', async (t) => {
   assert.equal((await stranger('GET', '/search?q=bad')).results[0].club_id, id);
   assert.equal((await stranger('GET', `/clubs/${id}`)).players, undefined, 'noms cachés sans code');
   assert.equal((await stranger('POST', `/clubs/${id}/players`, { name: 'X Y', gender: 'F' })).status, 401);
+
+  assert.equal((await stranger('GET', '/search?q=bad')).source, 'etat', 'secours');
+  ffbadDown = false;
+  const hit = await stranger('GET', '/search?q=quimper');
+  assert.deepEqual([hit.source, hit.results[0].ffbad_code, hit.results[0].club_id], ['ffbad', 'TST29', null]);
+  const quimper = await device()('POST', '/clubs', { from: 'ffbad', ffbad_code: 'TST29', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
+  assert.equal(quimper.status, 200);
+  assert.equal((await stranger('GET', '/search?q=quimper')).results[0].club_id, quimper.id);
 
   const { code } = await owner('GET', `/clubs/${id}`);
   assert.equal((await ana('POST', '/join', { code: 'ZZZZZZZZ' })).status, 404);
