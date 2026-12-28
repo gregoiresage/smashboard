@@ -58,22 +58,32 @@ const cotesFields = (p = {}) => `
 
 const licenceField = (name = '') => `<label>Numéro de licence<input name="licence" inputmode="numeric" pattern="[0-9 ]{6,14}" autocomplete="off"><small>${name ? 'Laissez vide pour ne rien changer.' : 'Facultatif.'}</small></label>
   <p class="small"><a data-find href="${esc(ffbadLink(name))}" target="_blank" rel="noopener noreferrer">Trouver la licence et les cotes sur MyFFBaD</a></p>`;
-/** Recherche d'un joueur sur MyFFBaD ; `pick` reçoit celui qu'on touche. */
-const finder = (label, action, name = '') => `<form class="stack finder"><label>${label}<input name="q" type="search" required minlength="3" maxlength="60" value="${esc(name)}" placeholder="Prénom et nom, ou licence"></label><p class="error" role="alert"></p><button class="${name ? '' : 'primary'}">Chercher sur MyFFBaD</button><ul class="list" data-action="${action}" aria-live="polite"></ul></form>`;
-function bindFinder(root, clubId, pick) {
-  const form = $('.finder', root), out = $('ul', form);
-  onSubmit(form, async ({ q }) => {
-    out.innerHTML = '';
-    const { players: found } = await api('GET', `/clubs/${clubId}/ffbad/search?${new URLSearchParams({ q })}`);
-    out.innerHTML = found.map((p, i) => `<li class="row between"><span><strong>${esc(p.name)}</strong><br><span class="small soft">${esc(p.club || 'Sans club')}, ${esc(p.series.map((s) => s || 'NC').join(' / '))}</span></span><button type="button" data-hit="${i}">${out.dataset.action}</button></li>`).join('') || '<li>Personne à ce nom. Vérifiez l’orthographe ou essayez la licence.</li>';
-    $$('[data-hit]', out).forEach((b) => b.addEventListener('click', async () => {
-      $$('[data-hit]', out).forEach((x) => (x.disabled = true));
-      b.textContent = 'Un instant…';
-      try { await pick(found[b.dataset.hit]); } catch (e) { $('.error', form).textContent = e.message; b.textContent = out.dataset.action; $$('[data-hit]', out).forEach((x) => (x.disabled = false)); }
-    }));
+const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const seriesOf = (p) => esc(p.series.map((s) => s || 'NC').join(' / '));
+/** Liste des joueurs du club sur MyFFBaD, filtrée pendant la frappe ; `pick` reçoit celui qu'on touche. */
+const finder = (c, action, name = '') => (c.ffbad_code
+  ? `<div class="stack finder"><label>Chercher dans la liste du club<input type="search" maxlength="60" autocomplete="off" value="${esc(name)}" placeholder="Prénom ou nom"></label><p class="soft small" aria-live="polite">Chargement de la liste du club…</p><p class="error" role="alert"></p><ul class="list roster" data-action="${action}"></ul></div>`
+  : `<p class="soft">La liste du club n’est pas disponible : il manque son code FFBaD. ${c.admin ? `<a href="#/club/${c.id}/reglages">L’ajouter dans les réglages</a>` : 'Le créateur peut l’ajouter dans les réglages.'}</p>`);
+async function bindFinder(c, pick, { known = false } = {}) {
+  const root = $('.finder'); if (!root) return;
+  const input = $('input', root), info = $('p', root), error = $('.error', root), out = $('ul', root);
+  let list;
+  try { ({ players: list } = await api('GET', `/clubs/${c.id}/ffbad/roster`)); } catch (e) { info.textContent = ''; error.textContent = e.message; return; }
+  const show = () => {
+    const words = plain(input.value).split(/\s+/).filter(Boolean), found = list.filter((p) => words.every((w) => plain(p.name).includes(w)));
+    info.textContent = found.length ? plural(found.length, 'joueur') : 'Personne à ce nom dans la liste du club.';
+    out.innerHTML = found.map((p) => `<li class="row between"><span><strong>${esc(p.name)}</strong><br><span class="small soft">${seriesOf(p)}</span></span>${p.known && !known ? '<span class="small soft">Déjà ajouté</span>' : `<button type="button" data-hit="${esc(p.ffbad_id)}">${out.dataset.action}</button>`}</li>`).join('');
+  };
+  input.addEventListener('input', show);
+  out.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-hit]'); if (!b) return;
+    const lock = (on) => { $$('button', out).forEach((x) => (x.disabled = on)); input.disabled = on; };
+    lock(true); b.textContent = 'Un instant…'; error.textContent = '';
+    try { await pick(list.find((p) => p.ffbad_id === b.dataset.hit)); } catch (x) { error.textContent = x.message; b.textContent = out.dataset.action; lock(false); }
   });
+  show();
 }
-const addFromFfbad = (clubId, p, player_id) => api('POST', `/clubs/${clubId}/ffbad/players`, { licence: p.licence, player_id });
+const addFromFfbad = (clubId, p, player_id) => api('POST', `/clubs/${clubId}/ffbad/players`, { ffbad_id: p.ffbad_id, player_id });
 const showCote = (p, k) => (p['at_' + k] ? p['cote_' + k] : '?');
 
 /** Le lien MyFFBaD suit le nom en cours de saisie. */
@@ -165,9 +175,9 @@ function whoAmI(c) {
   const list = c.players.filter((p) => p.active);
   main.innerHTML = `<div class="stack"><h1>C’est qui, la future légende ?</h1><p class="soft">${esc(c.name)}. Cet appareil s’en souviendra.</p></div>
     <div class="grid2"><form id="pick" class="card stack"><h2>Je suis déjà dans la liste</h2><label>Mon nom<select name="p" required><option value="">Choisir</option>${list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="primary">C’est moi</button></form>
-    <div class="card stack"><div class="stack" id="find"><h2>Je n’y suis pas</h2>${finder('Mon nom ou ma licence', 'C’est moi')}</div>
-    <details><summary>Je ne suis pas sur MyFFBaD</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label>${licenceField()}${cotesFields()}<p class="error" role="alert"></p><button>M’ajouter au club</button></form></details></div></div>`;
-  bindFinder($('#find'), c.id, async (p) => { const { id } = await addFromFfbad(c.id, p); setMe(c.id, id); route(); });
+    <div class="card stack"><div class="stack" id="find"><h2>Je n’y suis pas</h2>${finder(c, 'C’est moi')}</div>
+    <details><summary>Je ne suis pas dans cette liste</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label>${licenceField()}${cotesFields()}<p class="error" role="alert"></p><button>M’ajouter au club</button></form></details></div></div>`;
+  bindFinder(c, async (p) => { const { id } = await addFromFfbad(c.id, p); setMe(c.id, id); route(); }, { known: true });
   followName($('#add'));
   onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); route(); });
   onSubmit($('#add'), async (f) => { const { id } = await api('POST', `/clubs/${c.id}/players`, f); setMe(c.id, id); route(); });
@@ -199,8 +209,8 @@ function matches({ c, byId, body }) {
 function players({ c, body }) {
   body.innerHTML = `<div class="card"><table><thead><tr><th>Joueur</th><th class="n">Simple</th><th class="n">Double</th><th class="n">Mixte</th><th class="opt">Cotes</th></tr></thead><tbody>
     ${c.players.filter((p) => p.active).map((p) => `<tr><td><a href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id)}${esc(p.name)}</a></td><td class="n">${showCote(p, 's')}</td><td class="n">${showCote(p, 'd')}</td><td class="n">${showCote(p, 'm')}</td><td class="opt small soft">${Math.max(p.at_s, p.at_d, p.at_m) ? `${p.verified ? 'Vérifiées' : 'Déclarées'} le ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}` : 'Lues au premier match'}</td></tr>`).join('')}</tbody></table></div>
-    <section class="card stack" id="find"><h2>Ajouter un joueur</h2>${finder('Nom ou licence', 'Ajouter')}<details><summary>Il n’est pas sur MyFFBaD</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60"></label>${licenceField()}${cotesFields()}<p class="error" role="alert"></p><button>Ajouter le joueur</button></form></details></section>`;
-  bindFinder($('#find'), c.id, async (p) => { const r = await addFromFfbad(c.id, p); toast(`${r.name} est dans la liste.`); route(); });
+    <section class="card stack" id="find"><h2>Ajouter un joueur</h2>${finder(c, 'Ajouter')}<details><summary>Il n’est pas dans cette liste</summary><form id="add" class="stack"><label>Prénom et nom<input name="name" required minlength="2" maxlength="60"></label>${licenceField()}${cotesFields()}<p class="error" role="alert"></p><button>Ajouter le joueur</button></form></details></section>`;
+  bindFinder(c, async (p) => { const r = await addFromFfbad(c.id, p); toast(`${r.name} est dans la liste.`); route(); });
   followName($('#add'));
   onSubmit($('#add'), async (f) => { await api('POST', `/clubs/${c.id}/players`, f); toast(`${f.name} est dans la liste.`); route(); });
 }
@@ -213,10 +223,10 @@ function player({ c, me, byId, body, reload }, pid) {
       <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? 'Relié à MyFFBaD.' : ''} Points et victoires : période choisie dans le classement.</p></div></div>
     <section class="stack"><h2>Badges : ${p.badges.length} sur ${BADGES.length}</h2>${badgeList(BADGES, p.badges)}</section>
     ${ms.length ? `<section class="card"><h2>Derniers matchs</h2>${matchList(ms.slice(0, 20), c, byId)}</section>` : ''}
-    ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder('Nom ou licence', 'Relier', p.name)}</section>` : ''}
+    ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.name)}</section>` : ''}
     ${p.active && (p === me || c.admin) ? `<details class="card"><summary>Modifier les cotes ou la licence</summary><form id="edit" class="stack">${licenceField(p.name)}${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
     <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
-  if ($('#find')) bindFinder($('#find'), c.id, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); });
+  if ($('#find')) bindFinder(c, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); });
   if ($('#edit')) onSubmit($('#edit'), async (f) => { await api('PATCH', `/clubs/${c.id}/players/${p.id}`, f); toast('Cotes enregistrées. Elles comptent pour les prochains matchs.'); await reload(); });
   onClick('#switch', () => { setMe(c.id, null); location.hash = `#/club/${c.id}`; });
   onClick('#del', async () => { if (!confirm(`Retirer ${p.name} ? Ses matchs restent, sans son nom. C’est définitif.`)) return; await api('DELETE', `/clubs/${c.id}/players/${p.id}`); location.hash = `#/club/${c.id}/joueurs`; });
@@ -352,10 +362,10 @@ function settings({ c, body, reload }) {
   body.innerHTML = `<section class="card stack"><h2>Inviter les joueurs</h2><p>Partagez ce code ou le lien. Toute personne qui l’a peut voir le club et déclarer des matchs.</p><p class="code">${niceCode(c.code)}</p>
       <div class="row"><button id="copy" class="primary">Copier le lien d’invitation</button>${c.admin ? '<button id="renew">Changer le code</button>' : ''}</div></section>
     ${c.admin ? `<section class="card stack"><h2>Messages reçus</h2>${c.messages.length ? `<ul class="list">${c.messages.map((m) => `<li class="stack"><p><strong>${esc(m.name)}</strong> <span class="soft small">${esc(m.contact)}, ${fmtDate(m.created_at)}</span></p><p>${esc(m.body)}</p><div><button data-msg="${m.id}">Supprimer</button></div></li>`).join('')}</ul>` : '<p class="soft">Aucun message.</p>'}</section>
-    <form id="ffbad" class="card stack"><h2>Code FFBaD du club</h2><p class="soft small">C’est le sigle affiché sur MyFFBaD, comme ABC35. Il permet de charger les joueurs du club.</p>
+    <form id="ffbad" class="card stack"><h2>Code FFBaD du club</h2><p class="soft small">C’est le sigle affiché sur MyFFBaD, comme ABC35. Il sert à charger la liste des joueurs du club.</p>
       <label>Code<input name="ffbad_code" maxlength="20" autocomplete="off" autocapitalize="characters" value="${esc(c.ffbad_code)}"></label><p class="error" role="alert"></p>
       <div class="row"><button>Enregistrer le code</button>${c.ffbad_code ? `<a href="https://www.myffbad.fr/recherche/club?${esc(new URLSearchParams({ search: c.ffbad_code }))}" target="_blank" rel="noopener noreferrer">Voir le club sur MyFFBaD</a>` : ''}</div></form>
-    ${c.ffbad_code ? `<section class="card stack"><h2>Joueurs du club sur MyFFBaD</h2><p class="soft small">Choisissez qui ajouter. Prévenez les joueurs, et les parents des mineurs. Les cotes seront lues au premier match de chacun.</p><div><button id="roster" class="primary">Charger la liste de ${esc(c.ffbad_code)}</button></div><div id="rosterList"></div></section>` : ''}
+    ${c.ffbad_code ? `<section class="card stack"><h2>Joueurs du club sur MyFFBaD</h2><p id="rosterInfo" aria-live="polite">Chargement de la liste du club…</p><div><button id="sync">Resynchroniser la liste</button></div><p class="soft small">Resynchronisez après une nouvelle licence ou un départ. Les joueurs déjà ajoutés et leurs matchs ne changent pas.</p><div id="rosterList"></div></section>` : ''}
     <form id="import" class="card stack"><h2>Importer la liste des joueurs</h2><p class="soft small">Un joueur par ligne : Nom ; Sexe (F ou H) ; Simple ; Double ; Mixte ; Licence (facultative). Un fichier CSV avec des en-têtes (Nom, Prénom, Sexe, Simple, Double, Mixte, Licence) fonctionne aussi. Un joueur déjà présent est mis à jour.</p>
       <label>Fichier CSV<input type="file" id="file" accept=".csv,.txt,text/csv"></label><label>Ou liste collée<textarea name="text" rows="6" required placeholder="Camille Exemple ; F ; 1250 ; 1310 ; 1290"></textarea></label><p id="count" class="soft small" aria-live="polite"></p><p class="error" role="alert"></p><button>Importer</button></form>`
     : `<details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form></details>`}
@@ -371,18 +381,22 @@ function settings({ c, body, reload }) {
   onClick('[data-msg]', async (b) => { if (!confirm('Supprimer ce message ?')) return; await api('DELETE', `/clubs/${c.id}/messages/${b.dataset.msg}`); await reload(); });
   onClick('#leave', async () => { if (!confirm(c.admin ? 'Oublier ce club ? Il faudra votre mot de passe créateur pour revenir aux réglages.' : 'Oublier ce club ? Il faudra le code pour revenir.')) return; await api('POST', `/clubs/${c.id}/leave`); setMe(c.id, null); location.hash = '#/'; });
   if ($('#admin')) onSubmit($('#admin'), async (f) => { await api('POST', `/clubs/${c.id}/admin`, f); await reload(); });
-  onClick('#roster', async (b) => {
-    b.textContent = 'Chargement, quelques secondes…';
-    let list;
-    try { ({ players: list } = await api('GET', `/clubs/${c.id}/ffbad/roster`)); } finally { b.textContent = `Charger la liste de ${c.ffbad_code}`; }
-    const left = list.filter((p) => !p.known);
-    $('#rosterList').innerHTML = `<form class="stack"><p>${plural(list.length, 'joueur')} sur MyFFBaD, dont ${list.length - left.length} déjà ici.</p>${left.length ? `<div class="row"><button type="button" data-all="1">Tout cocher</button><button type="button" data-all="">Tout décocher</button></div>
-      <ul class="list roster">${left.map((p) => `<li><label><input type="checkbox" value="${esc(p.licence)}"><span>${esc(p.name)} <span class="small soft">${esc(p.series.map((s) => s || 'NC').join(' / '))}</span></span></label></li>`).join('')}</ul><p class="error" role="alert"></p><button class="primary">Ajouter les joueurs cochés</button>` : ''}</form>`;
+  const drawRoster = async () => {
+    const { at, players: list } = await api('GET', `/clubs/${c.id}/ffbad/roster`), left = list.filter((p) => !p.known);
+    if (!$('#rosterInfo')) return;
+    $('#rosterInfo').textContent = `${plural(list.length, 'joueur')}, dont ${plural(list.length - left.length, 'déjà ajouté')}. Liste du ${fmtDate(at)}.`;
+    $('#rosterList').innerHTML = left.length ? `<form class="stack"><h3>En ajouter plusieurs</h3><p class="soft small">Prévenez les joueurs, et les parents des mineurs. Les cotes seront lues au premier match de chacun.</p><div class="row"><button type="button" data-all="1">Tout cocher</button><button type="button" data-all="">Tout décocher</button></div>
+      <ul class="list roster">${left.map((p) => `<li><label><input type="checkbox" value="${esc(p.ffbad_id)}"><span>${esc(p.name)} <span class="small soft">${seriesOf(p)}</span></span></label></li>`).join('')}</ul><p class="error" role="alert"></p><button class="primary">Ajouter les joueurs cochés</button></form>` : '';
     onClick('[data-all]', (x) => $$('.roster input').forEach((i) => (i.checked = !!x.dataset.all)));
     if (left.length) onSubmit($('#rosterList form'), async () => {
-      const r = await api('POST', `/clubs/${c.id}/ffbad/import`, { licences: $$('.roster input:checked').map((i) => i.value) });
+      const r = await api('POST', `/clubs/${c.id}/ffbad/import`, { ids: $$('.roster input:checked').map((i) => i.value) });
       toast(`${plural(r.added, 'joueur')} ajouté${r.added > 1 ? 's' : ''}.`); await reload();
     });
+  };
+  if ($('#rosterInfo')) drawRoster().catch((e) => { if ($('#rosterInfo')) $('#rosterInfo').textContent = e.message; });
+  onClick('#sync', async (b) => {
+    b.textContent = 'Synchronisation, quelques secondes…';
+    try { await api('POST', `/clubs/${c.id}/ffbad/sync`); await drawRoster(); toast('Liste à jour.'); } finally { b.textContent = 'Resynchroniser la liste'; }
   });
   if ($('#ffbad')) onSubmit($('#ffbad'), async (f) => { await api('PATCH', `/clubs/${c.id}`, f); toast('Code enregistré.'); await reload(); });
   if ($('#import')) {
@@ -406,7 +420,8 @@ function infos() {
       <li>Joueurs : nom, tableau (femme ou homme), cotes et, s’il a été renseigné, numéro de licence.</li>
       <li>Matchs : joueurs, score, date et nom de la personne qui a déclaré le match.</li>
       <li>Messages au créateur : nom, e-mail ou téléphone, et texte.</li></ul>
-      <p>Les noms, sexes, licences et cotes peuvent être lus sur les pages publiques de <a href="https://www.myffbad.fr" target="_blank" rel="noopener">MyFFBaD</a> : quand on ajoute un joueur, puis quand il joue un match. Le site ne reprend ni les e-mails, ni les téléphones, ni les photos.</p>
+      <p>Si le créateur a indiqué le code FFBaD du club, le site garde aussi la liste de ses joueurs publiée sur MyFFBaD (nom, sexe, licence, classement), pour pouvoir les ajouter. Elle est visible par toute personne qui a le code du club, sans les licences. Elle est effacée si ce code FFBaD est retiré ou si le club est supprimé.</p>
+      <p>Les noms, sexes, licences et cotes peuvent être lus sur les pages publiques de <a href="https://www.myffbad.fr" target="_blank" rel="noopener">MyFFBaD</a> : à la création du club, quand le créateur resynchronise la liste, quand on ajoute un joueur, puis quand il joue un match. Le site ne reprend ni les e-mails, ni les téléphones, ni les photos.</p>
       <p>Elles servent uniquement à faire fonctionner le leaderboard du club. Le site ne contient ni publicité ni mesure d’audience.</p></section>
     <section class="card stack"><h2>Qui les voit</h2><p>Les noms, cotes et résultats sont visibles par toute personne qui a le code du club. Les messages ne sont affichés qu’au créateur. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site a un accès technique à la base.</p>
       <p>Render et Turso traitent ces données pour héberger le site. Ce sont des sociétés étrangères : des données peuvent être traitées hors de l’Union européenne.</p></section>

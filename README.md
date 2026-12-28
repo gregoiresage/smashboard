@@ -14,6 +14,7 @@ Règles de points et badges : `scoring.js`. Annuaire de secours des clubs : `clu
 Faute d'API ouverte, `ffbad.js` lit les pages publiques de MyFFBaD : clubs, joueurs, licences et cotes. Ce n'est pas un accès officiel et la FFBaD ne l'a pas validé.
 
 - Une requête à la fois, seulement à la demande, sans connexion. Aucun e-mail, téléphone ou photo n'est repris.
+- La liste des joueurs d'un club est lue à sa création, gardée en base, puis relue quand le créateur le demande.
 - Après un refus ou une panne, pause de 10 minutes. Aucun contournement.
 - Si MyFFBaD change ou bloque, le site continue avec l'annuaire de l'État et la saisie manuelle des cotes.
 
