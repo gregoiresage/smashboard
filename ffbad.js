@@ -76,7 +76,9 @@ export async function clubPlayers(code) {
 }
 
 // La fiche d'un joueur demande ses cotes par une « action » dont l'identifiant change à chaque version du site.
-let action = null, triedAt = 0;
+let action = null, triedAt = 0, store = null;
+/** `memory` ({ load, save }) garde l'identifiant entre deux démarrages, pour ne pas le rechercher à chaque réveil. */
+export const useMemory = (memory) => { store = memory; };
 async function findAction(licence) {
   if (Date.now() - triedAt < 10 * 60e3) throw new Error('MyFFBaD : lecture des cotes indisponible');
   triedAt = Date.now();
@@ -86,7 +88,7 @@ async function findAction(licence) {
     // les scripts chargés en dernier d'abord : c'est là que se trouve l'action
     const { text } = await request(`/_next/${todo.pop()}`);
     const id = text.match(/createServerReference\)?\("([0-9a-f]{30,})"[^)]{0,120}?"getPlayerRankingAction"\)/)?.[1];
-    if (id) { action = id; triedAt = 0; return; }
+    if (id) { action = id; triedAt = 0; await store?.save(id); return; }
     for (const f of files(text)) if (!seen.has(f)) { seen.add(f); todo.push(f); }
   }
   throw new Error('MyFFBaD : lecture des cotes introuvable');
@@ -103,6 +105,7 @@ export function toRanking(text) {
 export async function ranking({ ffbad_id, licence }) {
   if (!/^\d+$/.test(ffbad_id) || !/^\d{6,10}$/.test(licence)) return null;
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (!action && !attempt) action = (await store?.load()) || null;
     if (!action) await findAction(licence);
     const r = await request(`/joueur/${licence}`, { method: 'POST', headers: { Accept: 'text/x-component', 'Content-Type': 'text/plain;charset=UTF-8', 'Next-Action': action }, body: JSON.stringify([Number(ffbad_id)]) });
     if (r.status === 200 && /^1:/m.test(r.text)) return toRanking(r.text);

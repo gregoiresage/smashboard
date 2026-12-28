@@ -7,7 +7,15 @@ Leaderboard non officiel pour clubs de badminton. Node 22, base SQLite/Turso.
 - `npm start` : site sur http://localhost:3000, données dans `data/smashboard.db`
 - `npm test` : tests
 
-Règles de points et badges : `scoring.js`. Annuaire des clubs : `clubs-api.js`.
+Règles de points et badges : `scoring.js`. Annuaire de secours des clubs : `clubs-api.js`.
+
+## Lecture de MyFFBaD
+
+Faute d'API ouverte, `ffbad.js` lit les pages publiques de MyFFBaD : clubs, joueurs, licences et cotes. Ce n'est pas un accès officiel et la FFBaD ne l'a pas validé.
+
+- Une requête à la fois, seulement à la demande, sans connexion. Aucun e-mail, téléphone ou photo n'est repris.
+- Après un refus ou une panne, pause de 10 minutes. Aucun contournement.
+- Si MyFFBaD change ou bloque, le site continue avec l'annuaire de l'État et la saisie manuelle des cotes.
 
 ## Mise en ligne gratuite (Render + Turso)
 

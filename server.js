@@ -14,7 +14,8 @@ const DAY = 864e5;
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS clubs(id INTEGER PRIMARY KEY, siren TEXT UNIQUE, name TEXT NOT NULL, city TEXT NOT NULL, postcode TEXT NOT NULL, key TEXT NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE, admin_pass TEXT NOT NULL, created_at INTEGER NOT NULL, ffbad_code TEXT);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), admin INTEGER NOT NULL, expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS players(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, gender TEXT NOT NULL CHECK(gender IN ('F','H')), licence TEXT, cote_s INTEGER NOT NULL, cote_d INTEGER NOT NULL, cote_m INTEGER NOT NULL, verified INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, cote_at INTEGER NOT NULL, at_s INTEGER, at_d INTEGER, at_m INTEGER);
+CREATE TABLE IF NOT EXISTS players(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, gender TEXT NOT NULL CHECK(gender IN ('F','H')), licence TEXT, cote_s INTEGER NOT NULL, cote_d INTEGER NOT NULL, cote_m INTEGER NOT NULL, verified INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, cote_at INTEGER NOT NULL, at_s INTEGER, at_d INTEGER, at_m INTEGER, ffbad_id TEXT);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS players_club ON players(club_id);
 CREATE TABLE IF NOT EXISTS matches(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), disc TEXT NOT NULL CHECK(disc IN ('S','D','M')), a1 INTEGER NOT NULL REFERENCES players(id), a2 INTEGER REFERENCES players(id), b1 INTEGER NOT NULL REFERENCES players(id), b2 INTEGER REFERENCES players(id), sets TEXT NOT NULL, target INTEGER NOT NULL, winner TEXT NOT NULL, prob_a REAL NOT NULL, author TEXT NOT NULL, session TEXT NOT NULL, played_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS matches_club ON matches(club_id);
@@ -79,7 +80,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const db = client || createClient({ url, authToken });
   await db.executeMultiple(SCHEMA);
   // Bases plus anciennes : on ajoute les colonnes manquantes, sans toucher aux données.
-  for (const [table, col, type] of [['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['clubs', 'ffbad_code', 'TEXT']]) {
+  for (const [table, col, type] of [['players', 'at_s', 'INTEGER'], ['players', 'at_d', 'INTEGER'], ['players', 'at_m', 'INTEGER'], ['players', 'ffbad_id', 'TEXT'], ['clubs', 'ffbad_code', 'TEXT']]) {
     const have = (await db.execute(`PRAGMA table_info(${table})`)).rows.map((r) => r.name);
     if (!have.includes(col)) await db.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
   }
@@ -92,6 +93,11 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   // Tout ou rien, en un seul envoi : Turso coupe les transactions interactives après 5 s.
   const batch = (list) => db.batch(list.map(([sql, ...args]) => ({ sql, args })), 'write');
 
+  ffbad.useMemory?.({
+    load: async () => (await one("SELECT value FROM meta WHERE key='ffbad_action'"))?.value,
+    save: (id) => run("INSERT INTO meta VALUES('ffbad_action',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", id),
+  });
+
   const getClub = async (id) => (await one('SELECT * FROM clubs WHERE id=?', id)) || fail(404, 'Ce club n’a pas de leaderboard.');
   const getPlayer = (id, clubId) => one('SELECT * FROM players WHERE id=? AND club_id=? AND active=1', Number(id) || 0, clubId);
   const addPlayer = (clubId, name, p, licence, verified) =>
@@ -103,6 +109,26 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     if (other) fail(409, `Cette licence est déjà celle de ${other.name}.`);
     return licence;
   };
+  /** Lit les cotes officielles d'un joueur et renvoie la requête qui met sa fiche à jour. */
+  async function officialUpdate(playerId, ref) {
+    const r = await ffbad.ranking(ref);
+    const known = [r?.s, r?.d, r?.m].filter(Boolean), low = known.length ? Math.min(...known) : rules.COTE_MIN;
+    // datée du classement officiel, pour redemander dès qu'un nouveau est publié
+    const at = r ? Math.min(Date.parse(r.date + 'T12:00:00Z') || Date.now(), Date.now()) : Date.now();
+    return ['UPDATE players SET ffbad_id=?,cote_s=?,cote_d=?,cote_m=?,verified=1,cote_at=?,at_s=NULL,at_d=NULL,at_m=NULL WHERE id=?',
+      ref.ffbad_id, r?.s || low, r?.d || low, r?.m || low, at, playerId];
+  }
+  const offline = (e) => { if (e.status) throw e; console.error('joueurs :', e.message); fail(502, 'MyFFBaD ne répond pas. Réessayez plus tard ou saisissez à la main.'); };
+  const rosters = new Map(); // effectif d'un club, gardé 15 minutes
+  async function roster(code) {
+    const hitR = rosters.get(code);
+    if (hitR && Date.now() - hitR.at < 15 * 60e3) return hitR.list;
+    const list = await ffbad.clubPlayers(code);
+    if (rosters.size > 20) rosters.clear();
+    rosters.set(code, { at: Date.now(), list });
+    return list;
+  }
+
   const nameTaken = (clubId, name) => one('SELECT 1 FROM players WHERE club_id=? AND active=1 AND lower(name)=lower(?)', clubId, name);
 
   const shapeMatch = (m) => ({
@@ -172,7 +198,10 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     const at = col.replace('cote', 'at'), updates = [];
     for (const p of [...A, ...B]) {
       const given = body.cotes?.[p.id];
-      if (given == null || given === '') continue;
+      if (given == null || given === '') {
+        if (!(p[at] ?? p.cote_at) && !old) fail(400, `La cote de ${p.name} n’est pas encore connue : indiquez-la.`);
+        continue;
+      }
       const value = cote(given), verified = value === p[col] ? p.verified : session.admin;
       updates.push([`UPDATE players SET ${col}=?,${at}=?,verified=? WHERE id=?`, value, Date.now(), verified, p.id]);
       p[col] = value;
@@ -339,7 +368,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         ...base, code: club.code, ffbad_code: club.ffbad_code,
         players: players.map((p) => ({
           id: p.id, name: p.name, gender: p.gender, cote_s: p.cote_s, cote_d: p.cote_d, cote_m: p.cote_m,
-          verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, active: !!p.active,
+          verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, active: !!p.active,
           stats: rules.playerStats(p.id, shown), badges: rules.playerStats(p.id, scored).badges,
         })),
         matches: scored.slice(-200).reverse().map(({ session: by, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token })),
@@ -374,6 +403,71 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       return { added, updated: changed.length - added };
     }],
 
+    // --- MyFFBaD ---
+    ['GET', /^\/api\/clubs\/(\d+)\/ffbad\/search$/, 'member', async ({ params, query, session }) => {
+      const q = str(query.get('q'), 'Nom', 60, 3), key = 'ffbad:' + session.token;
+      limit(key, 40); hit(key);
+      const code = (await getClub(params[0])).ffbad_code;
+      const list = await ffbad.searchPlayers(q).catch(offline);
+      return { players: list.sort((a, b) => (b.club === code) - (a.club === code)).slice(0, 15) };
+    }],
+
+    // Ajoute un joueur trouvé sur MyFFBaD, ou relie une fiche existante (player_id). Les données viennent de MyFFBaD, pas du navigateur.
+    ['POST', /^\/api\/clubs\/(\d+)\/ffbad\/players$/, 'member', async ({ params, body, session }) => {
+      const clubId = params[0], key = 'ffbad:' + session.token, licence = licenceOf(body.licence) || fail(400, 'Licence manquante.');
+      limit(key, 40); hit(key);
+      const found = (await ffbad.searchPlayers(licence).catch(offline)).find((p) => p.licence === licence) || fail(404, 'Joueur introuvable sur MyFFBaD.');
+      const same = await one('SELECT id FROM players WHERE club_id=? AND active=1 AND licence=?', clubId, licence);
+      let id = body.player_id ? (await getPlayer(body.player_id, clubId))?.id ?? fail(404, 'Joueur introuvable.') : same?.id;
+      if (same && same.id !== id) fail(409, 'Cette licence est déjà celle d’un autre joueur du club.');
+      id ??= (await one('SELECT id FROM players WHERE club_id=? AND active=1 AND licence IS NULL AND lower(name)=lower(?)', clubId, found.name))?.id;
+      if (id) await run('UPDATE players SET licence=?,ffbad_id=?,gender=? WHERE id=?', licence, found.ffbad_id, found.gender, id);
+      else {
+        id = await run('INSERT INTO players(club_id,name,gender,licence,ffbad_id,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,400,400,400,1,0)', clubId, found.name, found.gender, licence, found.ffbad_id);
+      }
+      let cotes = true; // si la lecture échoue, elles seront lues au premier match
+      try { await run(...(await officialUpdate(id, found))); } catch (e) { cotes = false; console.error('cotes :', e.message); }
+      return { id, name: found.name, cotes };
+    }],
+
+    ['POST', /^\/api\/clubs\/(\d+)\/ffbad\/refresh\/(\d+)$/, 'member', async ({ params, session }) => {
+      const key = 'cote:' + session.token;
+      limit(key, 60); hit(key);
+      const p = (await getPlayer(params[1], params[0])) || fail(404, 'Joueur introuvable.');
+      if (!p.licence) fail(400, 'Ce joueur n’est pas relié à MyFFBaD.');
+      try {
+        const ref = p.ffbad_id ? p : (await ffbad.searchPlayers(p.licence)).find((x) => x.licence === p.licence) || fail(404, 'Licence introuvable sur MyFFBaD.');
+        const update = await officialUpdate(p.id, { ffbad_id: ref.ffbad_id, licence: p.licence });
+        await run(...update);
+        return { cote_s: update[2], cote_d: update[3], cote_m: update[4], at: update[5] };
+      } catch (e) { return offline(e); }
+    }],
+
+    ['GET', /^\/api\/clubs\/(\d+)\/ffbad\/roster$/, 'admin', async ({ params }) => {
+      const code = (await getClub(params[0])).ffbad_code || fail(400, 'Enregistrez d’abord le code FFBaD du club.');
+      const list = await roster(code).catch(offline);
+      const have = new Set((await all('SELECT licence FROM players WHERE club_id=? AND active=1 AND licence IS NOT NULL', params[0])).map((p) => p.licence));
+      return { players: list.map(({ licence, name, series }) => ({ licence, name, series, known: have.has(licence) })) };
+    }],
+
+    ['POST', /^\/api\/clubs\/(\d+)\/ffbad\/import$/, 'admin', async ({ params, body }) => {
+      const clubId = params[0], code = (await getClub(clubId)).ffbad_code || fail(400, 'Enregistrez d’abord le code FFBaD du club.');
+      const wanted = new Set(Array.isArray(body.licences) ? body.licences : []);
+      const list = (await roster(code).catch(offline)).filter((p) => wanted.has(p.licence));
+      if (!list.length) fail(400, 'Cochez au moins un joueur.');
+      const known = await all('SELECT id,name,licence FROM players WHERE club_id=? AND active=1', clubId);
+      const queries = [];
+      for (const p of list) {
+        if (known.some((k) => k.licence === p.licence)) continue;
+        const same = known.find((k) => !k.licence && k.name.toLowerCase() === p.name.toLowerCase());
+        if (same) { same.licence = p.licence; queries.push(['UPDATE players SET licence=?,ffbad_id=?,gender=? WHERE id=?', p.licence, p.ffbad_id, p.gender, same.id]); }
+        // cote_at 0 : cotes pas encore lues, elles le seront au premier match
+        else queries.push(['INSERT INTO players(club_id,name,gender,licence,ffbad_id,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,400,400,400,1,0)', clubId, p.name, p.gender, p.licence, p.ffbad_id]);
+      }
+      if (queries.length) await batch(queries);
+      return { added: queries.length };
+    }],
+
     ['PATCH', /^\/api\/clubs\/(\d+)\/players\/(\d+)$/, 'member', async ({ params, body, session }) => {
       const p = (await getPlayer(params[1], params[0])) || fail(404, 'Joueur introuvable.');
       const n = profile(body);
@@ -386,7 +480,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const p = (await getPlayer(params[1], params[0])) || fail(404, 'Joueur introuvable.');
       // les matchs joués restent, sans le nom
       await batch([
-        ["UPDATE players SET active=0,licence=NULL,name='Ancien joueur' WHERE id=?", p.id],
+        ["UPDATE players SET active=0,licence=NULL,ffbad_id=NULL,name='Ancien joueur' WHERE id=?", p.id],
         ["UPDATE matches SET author='Ancien joueur' WHERE club_id=? AND author=?", params[0], p.name],
       ]);
       return {};

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@libsql/client';
 import { createApp } from '../server.js';
+import { readArray, toRanking } from '../ffbad.js';
 import * as r from '../scoring.js';
 
 test('probabilité et points', () => {
@@ -29,6 +30,11 @@ test('parcours complet', async (t) => {
   const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, name: 'BAD TEST', city: 'BREST', postcode: '29200' }) };
   let ffbadDown = true;
   const ffbad = { searchClubs: async () => { if (ffbadDown) throw new Error('en panne (voulu)'); return [{ ffbad_id: '9', ffbad_code: 'TST29', name: 'CLUB FFBAD', city: 'QUIMPER', postcode: '29000' }]; } };
+  const people = [{ ffbad_id: '70', licence: '07000070', name: 'Zoé TEST', gender: 'F', club: 'TST29', series: ['D9', null, null] }, { ffbad_id: '71', licence: '07000071', name: 'Luc TEST', gender: 'H', club: 'TST29', series: ['D9', 'D9', 'D9'] }];
+  let official = { date: new Date().toISOString().slice(0, 10), s: 1000, d: null, m: 900 };
+  ffbad.searchPlayers = async (q) => people.filter((p) => p.licence === q || p.name.includes(q));
+  ffbad.clubPlayers = async () => people;
+  ffbad.ranking = async () => { if (ffbadDown) throw new Error('en panne (voulu)'); return official; };
   const { server, db } = await createApp({ url: ':memory:', clubsApi, ffbad });
   await new Promise((ok) => server.listen(0, ok));
   t.after(() => server.close());
@@ -61,6 +67,29 @@ test('parcours complet', async (t) => {
   const quimper = await device()('POST', '/clubs', { from: 'ffbad', ffbad_code: 'TST29', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
   assert.equal(quimper.status, 200);
   assert.equal((await stranger('GET', '/search?q=quimper')).results[0].club_id, quimper.id);
+
+  // joueurs et cotes depuis MyFFBaD
+  const yann = device();
+  const q2 = await yann('POST', '/clubs', { name: 'Club Robot', city: 'Vannes', postcode: '56000', ffbad_code: 'ROB56', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
+  const at = `/clubs/${q2.id}`;
+  assert.equal((await stranger('GET', at + '/ffbad/search?q=TEST')).status, 401);
+  assert.equal((await yann('GET', at + '/ffbad/search?q=TEST')).players.length, 2);
+  const zoe = await yann('POST', at + '/ffbad/players', { licence: '07000070' });
+  assert.equal((await yann('POST', at + '/ffbad/players', { licence: '07000070' })).id, zoe.id, 'pas de doublon');
+  let sheet = (await yann('GET', at)).players.find((p) => p.id === zoe.id);
+  assert.deepEqual([sheet.name, sheet.cote_s, sheet.cote_d, sheet.cote_m, sheet.linked, sheet.licence], ['Zoé TEST', 1000, 900, 900, true, undefined]);
+  assert.deepEqual((await yann('GET', at + '/ffbad/roster')).players.map((p) => p.known), [true, false]);
+  assert.equal((await yann('POST', at + '/ffbad/import', { licences: ['07000070', '07000071', '99999999'] })).added, 1);
+  const luc = (await yann('GET', at)).players.find((p) => p.name === 'Luc TEST');
+  assert.equal(luc.at_s, 0, 'cotes pas encore lues');
+  const game = { me: q2.player_id, disc: 'S', a: [q2.player_id], b: [luc.id], sets: [[21, 1], [21, 1]], played_at: new Date().toISOString().slice(0, 10) };
+  assert.equal((await yann('POST', at + '/matches', game)).status, 400, 'cote inconnue');
+  ffbadDown = true;
+  assert.equal((await yann('POST', `${at}/ffbad/refresh/${luc.id}`)).status, 502);
+  ffbadDown = false;
+  official = { ...official, s: 1234 };
+  assert.equal((await yann('POST', `${at}/ffbad/refresh/${luc.id}`)).cote_s, 1234);
+  assert.equal((await yann('POST', at + '/matches', game)).status, 200);
 
   const { code } = await owner('GET', `/clubs/${id}`);
   assert.equal((await ana('POST', '/join', { code: 'ZZZZZZZZ' })).status, 404);
@@ -151,4 +180,12 @@ test('une base existante reçoit les nouvelles colonnes sans perdre ses joueurs'
     assert.equal(row.name, 'Ana');
     assert.equal(row.at_s, null);
   }
+});
+
+test('lecture du format MyFFBaD', () => {
+  assert.deepEqual(readArray('x"results":[{"a":"]\\"["},{"b":[1]}],"y":1', 'results'), [{ a: ']"[' }, { b: [1] }]);
+  assert.equal(readArray('rien', 'results'), null);
+  const line = JSON.stringify({ RankingDate: '2026-12-24', SimpleRate: '1009.00', DoubleRate: null, MixteRate: '99999' });
+  assert.deepEqual(toRanking('0:{}\n1:' + line + '\n'), { date: '2026-12-24', s: 1009, d: null, m: null });
+  assert.equal(toRanking('0:{}\n1:null\n'), null);
 });
