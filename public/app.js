@@ -134,24 +134,23 @@ async function home() {
       ${source === 'etat' ? '<p class="soft small">MyFFBaD ne répond pas : voici les clubs de l’annuaire de l’État.</p>' : source ? '' : '<p class="error">Les annuaires ne répondent pas. Seuls les clubs déjà créés ici sont affichés.</p>'}
       <ul class="list">${results.map((c, i) => `<li class="row between"><span><strong>${esc(c.name)}</strong><br><span class="soft small">${esc(c.postcode)} ${esc(c.city)}${c.ffbad_code ? `, ${esc(c.ffbad_code)}` : ''}</span></span>
         ${c.club_id ? `<a class="btn" href="#/club/${c.club_id}">Rejoindre</a>` : `<button data-new="${i}">Créer le leaderboard</button>`}</li>`).join('')}</ul>
-      <div class="row between"><span class="soft">Votre club n’apparaît pas ?</span><button data-new="">L’ajouter à la main</button></div></div>`;
-    onClick('[data-new]', (b) => { draft = b.dataset.new === '' ? null : results[b.dataset.new]; location.hash = '#/creer'; });
+      <p class="soft small">Votre club n’apparaît pas ? Essayez son nom complet, sa ville ou son sigle FFBaD, comme ABC35.</p></div>`;
+    onClick('[data-new]', (b) => { draft = results[b.dataset.new]; location.hash = '#/creer'; });
   });
 }
 
-let draft = null;
+let draft = null; // club choisi dans la recherche : on ne crée jamais un club à la main
 function create() {
+  if (!draft) { location.replace('#/'); return; }
   main.innerHTML = `<form class="card stack"><h1>Créer le leaderboard</h1>
-    ${draft ? `<p><strong>${esc(draft.name)}</strong>, ${esc(draft.postcode)} ${esc(draft.city)}</p>` : `
-      <label>Nom du club<input name="name" required maxlength="120"></label>
-      <div class="grid2"><label>Ville<input name="city" required maxlength="80"></label><label>Code postal<input name="postcode" required inputmode="numeric" pattern="[0-9]{5}"></label></div>`}
-    ${draft?.ffbad_code ? '' : `<label>Code FFBaD du club<input name="ffbad_code" maxlength="20" autocomplete="off" autocapitalize="characters"><small>Facultatif. C’est le sigle affiché sur MyFFBaD, comme ABC35. Il permet de charger les joueurs du club.</small></label>`}
+    <p><strong>${esc(draft.name)}</strong>, ${esc(draft.postcode)} ${esc(draft.city)}</p>
+    ${draft.ffbad_code ? '' : `<label>Code FFBaD du club<input name="ffbad_code" maxlength="20" autocomplete="off" autocapitalize="characters"><small>Facultatif. C’est le sigle affiché sur MyFFBaD, comme ABC35. Il permet de charger les joueurs du club.</small></label>`}
     <h2>Vous</h2><label>Prénom et nom<input name="player" required minlength="2" maxlength="60" autocomplete="name"></label>${cotesFields()}
     <h2>Accès créateur</h2><label>Mot de passe<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum. Il ouvre les réglages du club sur un autre appareil. Il ne peut pas être récupéré : notez-le.</small></label>
     <p class="error" role="alert"></p><button class="primary">Créer le leaderboard</button></form>`;
   onSubmit($('form'), async (f) => {
     try {
-      const r = await api('POST', '/clubs', { ...f, siren: draft?.siren, ...(draft?.ffbad_code && { from: 'ffbad', ffbad_code: draft.ffbad_code }) });
+      const r = await api('POST', '/clubs', { ...f, siren: draft.siren, ...(draft.ffbad_code && { from: 'ffbad', ffbad_code: draft.ffbad_code }) });
       setMe(r.id, r.player_id);
       location.hash = `#/club/${r.id}/reglages`;
     } catch (e) { if (e.club_id) { location.hash = `#/club/${e.club_id}`; toast(e.message); } else throw e; }

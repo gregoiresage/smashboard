@@ -27,7 +27,7 @@ test('3e match identique en 7 jours : points divisés par deux', () => {
 });
 
 test('parcours complet', async (t) => {
-  const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, name: 'BAD TEST', city: 'BREST', postcode: '29200' }) };
+  const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, city: 'BREST', postcode: '29200', name: { 222222222: 'Club Jumeau', 333333333: 'Club Robot', 444444444: 'Autre nom' }[s] || 'BAD TEST' }) };
   let ffbadDown = true;
   const ffbad = { searchClubs: async () => { if (ffbadDown) throw new Error('en panne (voulu)'); return [{ ffbad_id: '9', ffbad_code: 'TST29', name: 'CLUB FFBAD', city: 'QUIMPER', postcode: '29000' }]; } };
   const people = [{ ffbad_id: '70', licence: '07000070', name: 'Zoé TEST', gender: 'F', club: 'TST29', club_id: '9', category: 'Cad1', series: ['D9', null, null] }, { ffbad_id: '71', licence: '07000071', name: 'Luc TEST', gender: 'H', club: 'TST29', club_id: '9', category: 'Jun2', series: ['D9', 'D9', 'D9'] }];
@@ -49,13 +49,14 @@ test('parcours complet', async (t) => {
       return { status: res.status, ...(await res.json()) };
     };
   };
-  const race = await Promise.all([device(), device()].map((d) => d('POST', '/clubs', { name: 'Club Jumeau', city: 'Brest', postcode: '29200', player: 'Jo', gender: 'H', password: 'motdepasse-test' })));
+  const race = await Promise.all([device(), device()].map((d) => d('POST', '/clubs', { siren: '222222222', player: 'Jo', gender: 'H', password: 'motdepasse-test' })));
   assert.deepEqual(race.map((r) => r.status).sort(), [200, 409], 'créations simultanées');
 
   const owner = device(), ana = device(), bob = device(), stranger = device();
   const form = { siren: '123456789', player: 'Léa', gender: 'F', cote_s: 1000, password: 'motdepasse-test' };
   const { id, player_id: lea } = await owner('POST', '/clubs', form);
   assert.equal((await stranger('POST', '/clubs', form)).club_id, id, 'doublon signalé');
+  assert.equal((await stranger('POST', '/clubs', { ...form, siren: undefined, name: 'Club inventé', city: 'Brest', postcode: '29200' })).status, 400, 'pas de création à la main');
   assert.equal((await stranger('GET', '/search?q=bad')).results[0].club_id, id);
   assert.equal((await stranger('GET', `/clubs/${id}`)).players, undefined, 'noms cachés sans code');
   assert.equal((await stranger('POST', `/clubs/${id}/players`, { name: 'X Y', gender: 'F' })).status, 401);
@@ -70,7 +71,7 @@ test('parcours complet', async (t) => {
 
   // joueurs et cotes depuis MyFFBaD
   const yann = device();
-  const q2 = await yann('POST', '/clubs', { name: 'Club Robot', city: 'Vannes', postcode: '56000', ffbad_code: 'ROB56', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
+  const q2 = await yann('POST', '/clubs', { siren: '333333333', ffbad_code: 'ROB56', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
   const at = `/clubs/${q2.id}`;
   assert.equal((await stranger('GET', at + '/ffbad/roster')).status, 401);
   // nom saisi à la main : relié tout seul, sans tenir compte des accents ni de l'ordre
@@ -189,7 +190,7 @@ test('parcours complet', async (t) => {
   assert.equal((await ana('PATCH', `/clubs/${id}`, { ffbad_code: 'AB13' })).status, 403);
   assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code: 'ab13-29' })).status, 200);
   assert.equal((await owner('GET', `/clubs/${id}`)).ffbad_code, 'AB13-29');
-  const twin = await stranger('POST', '/clubs', { ...form, siren: undefined, name: 'Autre nom', city: 'Brest', postcode: '29200', ffbad_code: 'AB13-29' });
+  const twin = await stranger('POST', '/clubs', { ...form, siren: '444444444', ffbad_code: 'AB13-29' });
   assert.deepEqual([twin.status, twin.club_id], [409, id], 'même code : même club');
 
   // la licence ne se saisit pas

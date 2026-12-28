@@ -308,17 +308,14 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       let info, ffbadCode = ffbadCodeOf(body.ffbad_code);
       if (body.from === 'ffbad') {
         let list;
-        try { list = await ffbad.searchClubs(ffbadCode || ''); } catch { fail(502, 'MyFFBaD ne répond pas. Réessayez plus tard ou ajoutez le club à la main.'); }
+        try { list = await ffbad.searchClubs(ffbadCode || ''); } catch { fail(502, 'MyFFBaD ne répond pas. Réessayez dans quelques minutes.'); }
         info = list.find((c) => c.ffbad_code === ffbadCode) || fail(404, 'Club introuvable sur MyFFBaD.');
         info = { ...info, siren: null };
       } else if (body.siren) {
         if (!/^\d{9}$/.test(body.siren)) fail(400, 'Numéro de club invalide.');
         try { info = await clubsApi.clubBySiren(body.siren); } catch { fail(502, 'L’annuaire des clubs ne répond pas. Réessayez dans un instant.'); }
         if (!info) fail(404, 'Club introuvable dans l’annuaire.');
-      } else {
-        info = { siren: null, name: str(body.name, 'Nom du club', 120, 3), city: str(body.city, 'Ville', 80), postcode: str(body.postcode, 'Code postal', 5) };
-        if (!/^\d{5}$/.test(info.postcode)) fail(400, 'Le code postal comporte 5 chiffres.');
-      }
+      } else fail(400, 'Choisissez votre club dans les résultats de la recherche.');
       const pass = await hashPassword(pw);
       const key = clubKey(info.name, info.postcode);
       const findClub = () => one('SELECT id FROM clubs WHERE key=? OR siren=? OR ffbad_code=?', key, info.siren, ffbadCode);
