@@ -344,7 +344,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     for (const p of [...A, ...B]) {
       const given = body.cotes?.[p.id];
       if (given == null || given === '') {
-        if (!(p[at] ?? p.cote_at) && !old) fail(400, session.admin ? `La cote de ${p.name} n’est pas encore connue : indiquez-la.` : `La cote de ${p.name} n’est pas encore connue. Le créateur du club doit l’indiquer.`);
+        if (!(p[at] ?? p.cote_at) && !old) fail(400, session.admin ? `La cote de ${p.name} n’est pas encore connue : indiquez-la sur sa fiche.` : `La cote de ${p.name} n’est pas encore connue. Le créateur du club doit l’indiquer sur sa fiche.`);
         continue;
       }
       if (!session.admin) fail(403, 'Seul le créateur du club peut modifier les cotes.');

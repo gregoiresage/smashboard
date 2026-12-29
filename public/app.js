@@ -349,7 +349,7 @@ async function matchForm({ c, me, byId, body }, mid) {
   };
   const sel = { a1: old?.a[0] ?? me.id, a2: old?.a[1], b1: old?.b[0], b2: old?.b[1] };
   const options = (v) => `<option value="">Choisir</option>` + c.players.filter((p) => p.active || p.id === v).map((p) => `<option value="${p.id}" ${p.id === v ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-  const pick = (k, label) => `<label>${label}<select name="${k}" required>${options(sel[k])}</select></label>`;
+  const pick = (k, label) => `<label>${label}<select name="${k}" required>${options(sel[k])}</select><span class="rate" data-rate="${k}"></span></label>`;
   body.innerHTML = `<form class="card stack"><h2>${old ? 'Corriger le match' : 'Déclarer un match'}</h2>
     <div class="seg sizes" role="group" aria-label="Nombre de joueurs">${[['', 'S', '1 contre 1'], ['2', 'D', '2 contre 2']].map(([k, d, l]) => `<button type="button" data-d="${k}">${discIcon(d)}<span>${l}</span></button>`).join('')}</div>
     <p id="kind" aria-live="polite"></p>
@@ -360,7 +360,7 @@ async function matchForm({ c, me, byId, body }, mid) {
     <label>Date<input name="played_at" type="date" required max="${today()}" value="${old ? new Date(old.played_at).toISOString().slice(0, 10) : today()}"></label>
     <p class="error" role="alert"></p><div class="row send"><button class="primary">${old ? 'Enregistrer la correction' : 'Enregistrer le match'}</button>${old ? '<button type="button" id="del" class="danger">Supprimer le match</button>' : ''}</div></form>`;
   const ids = (s) => [sel[s + 1], pairs ? sel[s + 2] : null].filter(Boolean);
-  const typed = {}, key = (i) => disc + i; // cotes saisies ou confirmées pendant cette déclaration
+  const typed = {}, key = (i) => disc + i; // cotes corrigées par le créateur, seulement sur un match déjà déclaré
   // Joueurs reliés dont la cote date d'avant la dernière mise à jour : on la lit sur MyFFBaD.
   const reading = new Map(), failed = new Set();
   const read = (i) => {
@@ -370,32 +370,39 @@ async function matchForm({ c, me, byId, body }, mid) {
       .finally(() => { failed.add(i); reading.delete(i); if ($('#cotes')) { cotes(); odds(); } }));
   };
   const coteOf = (i) => Number(typed[key(i)]) || byId.get(i)['cote_' + disc.toLowerCase()];
+  const unknown = (i) => !byId.get(i)['at_' + disc.toLowerCase()] && typed[key(i)] == null;
+  // Cote de chaque joueur, sous son nom ; datée si elle n'a pas pu être mise à jour.
+  const rate = (i) => {
+    const p = byId.get(i), t = p['at_' + disc.toLowerCase()];
+    if (reading.has(i)) return 'Cote : lecture…';
+    if (unknown(i)) return 'Cote inconnue';
+    return `Cote <b>${coteOf(i)}</b>${!old && !p.read && t < lastUpdate() ? ` <small>(${new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'numeric' })})</small>` : ''}`;
+  };
+  const rates = () => $$('[data-rate]').forEach((x) => { const i = sel[x.dataset.rate]; x.innerHTML = i && ready ? rate(i) : ''; });
   const cotes = () => {
-    const at = 'at_' + disc.toLowerCase();
-    const list = [...ids('a'), ...ids('b')].filter((i, n, all) => all.indexOf(i) === n);
+    const list = [...ids('a'), ...ids('b')];
     list.forEach(read);
-    const row = (i) => {
-      const p = byId.get(i), busy = reading.has(i), edit = c.admin, never = !p[at] && typed[key(i)] == null, late = !old && !busy && !p.read && p[at] < lastUpdate() && typed[key(i)] == null;
-      return `<li>${mascot(i)}<span><strong>${esc(p.name)}</strong><br><span class="small ${late ? 'late' : 'soft'}">${busy ? 'Lecture sur MyFFBaD…' : late ? (never ? (edit ? 'Cote à indiquer' : 'Cote inconnue : le créateur du club doit l’indiquer') : `${edit ? 'À vérifier, date du' : 'Cote du'} ${fmtDate(p[at])}`) : old ? 'Cote actuelle' : p.read ? 'Lue sur MyFFBaD' : 'À jour'}</span>${p.active ? `<br><a class="small" href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : ''}</span>
-        ${edit ? `<span class="edit"><input type="number" inputmode="numeric" min="400" max="4000" data-c="${i}" aria-label="Cote de ${esc(p.name)}" required ${busy ? 'disabled' : ''} value="${never ? '' : coteOf(i)}">${late && !never ? `<button type="button" data-ok="${i}">Toujours bonne</button>` : ''}</span>` : `<b class="cote">${busy || never ? '?' : coteOf(i)}</b>`}</li>`;
-    };
-    $('#cotes').innerHTML = !list.length || !ready ? '' : `<div class="stack"><div><h2>Cotes en ${DISC[disc].toLowerCase()}</h2><p class="soft small">${!c.admin ? 'Lues sur MyFFBaD pour les joueurs reliés. Seul le créateur du club peut les modifier.' : old ? 'Changez une cote seulement si elle était fausse : les points du match seront recalculés.' : 'Lues sur MyFFBaD pour les joueurs reliés, à vérifier pour les autres.'}</p></div><ul class="list cotes">${list.map(row).join('')}</ul></div>`;
-    $$('[data-c]').forEach((x) => {
-      x.addEventListener('input', () => { typed[key(x.dataset.c)] = x.value || undefined; if (x.checkValidity()) odds(); });
-      x.addEventListener('change', () => { if (x.checkValidity()) setTimeout(cotes); });
-    });
-    $$('[data-ok]').forEach((b) => b.addEventListener('click', () => { typed[key(b.dataset.ok)] = coteOf(Number(b.dataset.ok)); cotes(); }));
+    rates();
+    if (!old || !c.admin || !ready) { $('#cotes').innerHTML = ''; return; }
+    $('#cotes').innerHTML = `<div class="stack"><div><h2>Cotes en ${DISC[disc].toLowerCase()}</h2><p class="soft small">Changez une cote seulement si elle était fausse : les points du match seront recalculés.</p></div><ul class="list cotes">${list.map((i) => { const p = byId.get(i); return `<li>${mascot(i)}<strong>${esc(p.name)}</strong><input type="number" inputmode="numeric" min="400" max="4000" data-c="${i}" aria-label="Cote de ${esc(p.name)}" required value="${unknown(i) ? '' : coteOf(i)}"></li>`; }).join('')}</ul></div>`;
+    $$('[data-c]').forEach((x) => x.addEventListener('input', () => { typed[key(x.dataset.c)] = x.value || undefined; if (x.checkValidity()) { rates(); odds(); } }));
   };
   const odds = () => {
-    const unknown = [...ids('a'), ...ids('b')].some((i) => !byId.get(i)['at_' + disc.toLowerCase()] && typed[key(i)] == null);
+    const all = [...ids('a'), ...ids('b')], missing = all.filter(unknown), box = $('.odds');
     const [a, b] = ['a', 'b'].map((s) => ids(s).map(coteOf)), n = pairs ? 2 : 1;
     for (const s of ['a', 'b']) $(`#${s.toUpperCase()} .faces`).innerHTML = ids(s).map((i) => mascot(i)).join('');
-    if (a.length < n || b.length < n) { $('.odds').textContent = 'Qui s’y colle ? Choisissez les joueurs pour voir les pronostics.'; return; }
-    if (unknown) { $('.odds').textContent = reading.size ? 'Les bookmakers consultent MyFFBaD…' : c.admin ? 'Indiquez les cotes manquantes pour voir les pronostics.' : 'Pas de pronostic : il manque une cote.'; return; }
+    if (a.length < n || b.length < n) { box.textContent = 'Qui s’y colle ? Choisissez les joueurs pour voir les pronostics.'; return; }
+    if (missing.length) {
+      const who = missing.map((i) => (c.admin && !old ? `<a href="#/club/${c.id}/joueur/${i}">${esc(byId.get(i).name)}</a>` : esc(byId.get(i).name))).join(', ');
+      box.innerHTML = reading.size ? 'Les bookmakers consultent MyFFBaD…' : `<span>Il manque une cote : ${who}.</span><span class="small">${old && c.admin ? 'Indiquez-la ci-dessous.' : c.admin ? 'Indiquez-la sur sa fiche avant de déclarer le match.' : 'Le créateur du club doit l’indiquer sur sa fiche avant de déclarer le match.'}</span>`;
+      return;
+    }
     const p = withBonus(winProbability(pairCote(a), pairCote(b)), women);
-    const gap = Math.abs(p - 0.5);
-    $('.odds').innerHTML = `<strong>${gap < 0.06 ? 'Ça va se jouer au filet !' : gap < 0.2 ? 'Léger avantage à ' + (p > 0.5 ? 'gauche' : 'droite') : gap < 0.35 ? 'Exploit en vue à ' + (p > 0.5 ? 'droite' : 'gauche') + ' ?' : 'David contre Goliath !'}</strong>
-      <span>Gauche : ${Math.round(p * 100)} %, +${winPoints(p)} si victoire</span><span>Droite : ${Math.round((1 - p) * 100)} %, +${winPoints(1 - p)} si victoire</span>`;
+    const gap = Math.abs(p - 0.5), left = Math.round(p * 100);
+    box.innerHTML = `<strong>${gap < 0.06 ? 'Ça va se jouer au filet !' : gap < 0.2 ? 'Léger avantage à ' + (p > 0.5 ? 'gauche' : 'droite') : gap < 0.35 ? 'Exploit en vue à ' + (p > 0.5 ? 'droite' : 'gauche') + ' ?' : 'David contre Goliath !'}</strong>
+      <div class="chances" role="img" aria-label="Chances de gagner : gauche ${left} %, droite ${100 - left} %"><span>${left} %</span><span>${100 - left} %</span></div>
+      <div class="gains"><b>+${winPoints(p)}</b><span class="small">points si victoire</span><b>+${winPoints(1 - p)}</b></div>`;
+    [p, 1 - p].forEach((x, k) => { $$('.chances span', box)[k].style.flexGrow = x; });
   };
   // Un joueur n'est qu'à une place : il est grisé dans les autres listes.
   const taken = () => {
