@@ -231,8 +231,7 @@ function board({ c, me, body, reload }) {
   body.innerHTML = `${filters(c)}
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}<button type="button" id="share" aria-label="Partager le podium" title="Partager le podium">${shareIcon}</button></div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong> ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
-      : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}
-    <p><a href="#/points">Comment sont comptés les points ?</a></p>`;
+      : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}`;
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
   onClick('#share', async () => {
     const subtitle = `${periodName(c)}, ${view.disc ? DISC[view.disc].toLowerCase() : 'toutes disciplines'}`;
