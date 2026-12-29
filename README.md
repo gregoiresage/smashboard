@@ -16,7 +16,7 @@ Faute d'API ouverte, `ffbad.js` lit les pages publiques de MyFFBaD : clubs, joue
 - Une requête à la fois, seulement à la demande, sans connexion. Aucun e-mail, téléphone ou photo n'est repris.
 - La liste des joueurs d'un club est lue à sa création, gardée en base, puis relue quand le créateur le demande.
 - Après un refus ou une panne, pause de 10 minutes. Aucun contournement.
-- Si MyFFBaD change ou bloque, le site continue avec l'annuaire de l'État et la saisie manuelle des cotes.
+- Si MyFFBaD change ou bloque, les clubs déjà créés restent utilisables, mais on ne peut plus créer de club ni ajouter de joueur ; le créateur peut saisir les cotes sur la fiche des joueurs.
 
 ## Mise en ligne gratuite (Render + Turso)
 
