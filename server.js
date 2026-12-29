@@ -182,6 +182,12 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     }));
   }
 
+  // Le bonus a d'abord été réservé au mixte : les simples plus anciens entre une femme et un homme le reçoivent ici, une seule fois.
+  if (!(await one("SELECT 1 FROM meta WHERE key='single_bonus'"))) {
+    const woman = (col) => `(SELECT gender='F' FROM players WHERE id=${col})`;
+    await batch([[`UPDATE matches SET women=${woman('a1')}-${woman('b1')} WHERE disc='S' AND women=0`], ["INSERT INTO meta VALUES('single_bonus','1')"]]);
+  }
+
   ffbad.useMemory?.({
     load: async () => (await one("SELECT value FROM meta WHERE key='ffbad_action'"))?.value,
     save: (id) => run("INSERT INTO meta VALUES('ffbad_action',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", id),

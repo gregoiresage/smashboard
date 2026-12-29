@@ -25,7 +25,7 @@ test('périodes à l’heure de Paris', () => {
 
 test('discipline déduite des joueurs et bonus féminin', () => {
   const d = (a, b) => { const { disc, women } = r.matchKind([...a], [...b]); return disc + women; };
-  assert.deepEqual([d('H', 'H'), d('F', 'H')], ['S0', 'S0']);
+  assert.deepEqual([d('H', 'H'), d('F', 'F'), d('F', 'H'), d('H', 'F')], ['S0', 'S0', 'S1', 'S-1']);
   assert.deepEqual([d('HH', 'HH'), d('FF', 'FF')], ['D0', 'D0']);
   assert.deepEqual([d('HF', 'FH'), d('HF', 'HH'), d('HF', 'FF'), d('FF', 'HH'), d('HH', 'FF')], ['M0', 'M1', 'M-1', 'M2', 'M-2']);
   assert.equal(r.withBonus(0.3, 0), 0.3);
@@ -224,6 +224,7 @@ test('parcours complet', async (t) => {
   assert.deepEqual([(await feed(bob, 'period=all&disc=M')).total, (await feed(bob)).counts], [1, { S: 1, D: 0, M: 1 }]);
   const others = [await kindOf([903, 901], [904, 902]), await kindOf([904, 905], [903, 901]), await kindOf([903], [901]), await kindOf([904, 905], [903, 906])];
   assert.deepEqual(others.map((x) => x.disc), ['M', 'M', 'S', 'D']);
+  near(others[2].prob, r.winProbability(1000, 900)); // simple entre un homme et une femme de même cote
   // un score corrigé garde le bonus ; de nouveaux joueurs le recalculent
   assert.equal((await owner('PATCH', `/clubs/${id}/matches/${inter.made}`, { ...match, a: [903, 904], b: [901, 902], sets: [[15, 3], [15, 3]] })).status, 200);
   near((await feed(bob, `id=${inter.made}`)).matches[0].prob_a, inter.prob);
@@ -379,7 +380,7 @@ test('une base existante reçoit les nouvelles colonnes sans perdre ses joueurs'
 test('anciens doubles entre paires différentes : passés en mixte avec le bonus', async () => {
   const client = createClient({ url: ':memory:' });
   await createApp({ client });
-  await client.executeMultiple(`ALTER TABLE matches DROP COLUMN women; ALTER TABLE matches ADD COLUMN inter INTEGER;
+  await client.executeMultiple(`DELETE FROM meta; ALTER TABLE matches DROP COLUMN women; ALTER TABLE matches ADD COLUMN inter INTEGER;
     INSERT INTO clubs(id,name,city,postcode,key,code,admin_pass,created_at) VALUES(1,'C','V','1','k','c','p',0);
     INSERT INTO players(id,club_id,name,gender,cote_s,cote_d,cote_m,cote_at) VALUES(1,1,'a','H',1,1,1,1),(2,1,'b','H',1,1,1,1),(3,1,'c','F',1,1,1,1),(4,1,'d','F',1,1,1,1),(5,1,'e','H',1,1,1,1),(6,1,'f','H',1,1,1,1);
     INSERT INTO matches(id,club_id,disc,a1,a2,b1,b2,sets,target,winner,prob_a,author,session,played_at,created_at) VALUES
@@ -389,7 +390,7 @@ test('anciens doubles entre paires différentes : passés en mixte avec le bonus
   for (let i = 0; i < 2; i++) {
     await createApp({ client });
     assert.deepEqual((await client.execute('SELECT disc,women,prob_a FROM matches ORDER BY id')).rows.map((x) => [x.disc, x.women, x.prob_a]),
-      [['M', -2, r.winProbability(1000, 1100)], ['D', 0, 0.3], ['S', 0, 0.3], ['M', 0, 0.3], ['M', 0, 0.3]], 'cote de mixte manquante : points gardés');
+      [['M', -2, r.winProbability(1000, 1100)], ['D', 0, 0.3], ['S', -1, 0.3], ['M', 0, 0.3], ['M', 0, 0.3]], 'cote de mixte manquante : points gardés');
   }
 });
 

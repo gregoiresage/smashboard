@@ -10,7 +10,7 @@ export const COTE_MAX = 4000;
 export const winProbability = (a, b) => 1 / (1 + 10 ** ((b - a) / SCALE));
 export const pairCote = (cotes) => cotes.reduce((s, c) => s + c, 0) / cotes.length;
 
-/** Cote retirée à une paire, dans le calcul des chances, pour chaque femme de plus que dans la paire d'en face. */
+/** Cote retirée à un camp, dans le calcul des chances, pour chaque femme de plus que dans le camp d'en face. */
 export const WOMAN_BONUS = 100;
 /** Chances du camp A corrigées ; `women` : femmes du camp A moins femmes du camp B. */
 export const withBonus = (p, women) => {
@@ -20,12 +20,11 @@ export const withBonus = (p, women) => {
 };
 /**
  * Discipline et écart de femmes, d'après le tableau (F ou H) des joueurs de chaque camp. À 2 contre 2, c'est un double
- * si les quatre joueurs sont du même tableau, sinon un mixte. Pas de bonus en simple.
+ * si les quatre joueurs sont du même tableau, sinon un mixte. Un écart de femmes, en simple comme en mixte, fait un match intergenre.
  */
 export function matchKind(a, b) {
-  if (a.length === 1) return { disc: 'S', women: 0 };
   const [x, y] = [a, b].map((side) => side.filter((g) => g === 'F').length);
-  return { disc: x === y && x !== 1 ? 'D' : 'M', women: x - y };
+  return { disc: a.length === 1 ? 'S' : x === y && x !== 1 ? 'D' : 'M', women: x - y };
 }
 
 const FORMATS = { 21: 30, 15: 21 }; // points par set -> plafond

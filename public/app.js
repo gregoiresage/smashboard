@@ -260,11 +260,11 @@ function bindReactions({ c, me, byId, body, matches }) {
   }));
 }
 const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
-/** Match à 2 contre 2 où une équipe compte plus de femmes que l'autre. */
-const mixedSides = (m, byId) => m.disc === 'M' && matchKind(...[m.a, m.b].map((ids) => ids.map((i) => byId.get(i)?.gender))).women !== 0;
+/** Match où un camp compte plus de femmes que l'autre. */
+const mixedSides = (m, byId) => matchKind(...[m.a, m.b].map((ids) => ids.map((i) => byId.get(i)?.gender))).women !== 0;
 function matchList(ms, c, byId, me) {
   const line = (m, side) => { const win = m.winner === side, ids = side === 'A' ? m.a : m.b, k = side === 'A' ? 0 : 1; return `<span class="faces">${ids.map((i) => mascot(i)).join('')}</span><span class="${win ? 'win' : 'lost'}">${names(ids, byId)}</span><span class="score ${win ? 'win' : 'lost'}">${m.sets.map((s) => String(s[k]).padStart(2, '\u2007')).join('  ')}  +${m['pts' + side]}</span>`; };
-  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${mixedSides(m, byId) ? `<span class="inter">${discIcon('I')}Mixte intergenre</span> ` : DISC[m.disc] + ', '}déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}${m.off ? ', <strong>hors saison</strong>' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
+  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${mixedSides(m, byId) ? `<span class="inter">${discIcon(m.disc === 'S' ? 'M' : 'I')}${DISC[m.disc]} intergenre</span> ` : DISC[m.disc] + ', '}déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}${m.off ? ', <strong>hors saison</strong>' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
 }
 /**
  * Liste de matchs par jour, avec « Voir plus ». Remplit `box` et renvoie la première réponse du serveur.
@@ -342,8 +342,9 @@ async function matchForm({ c, me, byId, body }, mid) {
   let pairs = old?.a.length === 2, disc = old?.disc || 'S', women = 0, ready = true; // `ready` : assez de joueurs choisis pour connaître la discipline
   const detect = () => {
     const [a, b] = ['a', 'b'].map((s) => ids(s).map((i) => byId.get(i).gender));
-    ready = !pairs || (a.length === 2 && b.length === 2);
-    ({ disc, women } = !pairs || ready ? matchKind(pairs ? a : ['H'], b) : { disc: 'D', women: 0 });
+    const size = pairs ? 2 : 1, full = a.length === size && b.length === size;
+    ready = !pairs || full;
+    ({ disc, women } = full ? matchKind(a, b) : { disc: pairs ? 'D' : 'S', women: 0 });
     $('#kind').innerHTML = ready ? `${discIcon(disc)}<strong>${DISC[disc]}</strong>${women ? `<span class="small">Bonus féminin à ${women > 0 ? 'gauche' : 'droite'} : ${Math.abs(women) * WOMAN_BONUS} points de cote en moins dans le calcul.</span>` : ''}` : '<span class="small">Double ou mixte ? Choisissez les quatre joueurs, le site trouve tout seul.</span>';
   };
   const sel = { a1: old?.a[0] ?? me.id, a2: old?.a[1], b1: old?.b[0], b2: old?.b[1] };
@@ -543,7 +544,7 @@ function points() {
     <form class="card stack" id="sim"><h2>Faites le test</h2><div class="grid2"><label>Ma cote<input name="a" type="number" inputmode="numeric" min="400" max="4000" value="1000" required></label><label>Cote de l’adversaire<input name="b" type="number" inputmode="numeric" min="400" max="4000" value="1200" required></label></div>
       <div class="court"><p class="odds" aria-live="polite"></p></div></form>
     <section class="card stack"><h2>À 2 contre 2</h2><p>Le site trouve la discipline d’après les joueurs : un <strong>double</strong> réunit quatre hommes ou quatre femmes, tout le reste est un <strong>mixte</strong>. La cote d’une paire est la moyenne des deux joueurs, dans la discipline jouée. Chaque joueur reçoit tous les points, ils ne sont pas partagés.</p></section>
-    <section class="card stack"><h2>Mixte : le bonus féminin</h2><p>Si une équipe compte plus de femmes que celle d’en face, sa cote est baissée de ${WOMAN_BONUS} points par femme d’écart dans le calcul des chances. Une victoire lui rapporte donc plus, et rapporte moins à l’autre équipe. Ces matchs portent l’étiquette « Mixte intergenre » dans la liste. Points d’une victoire avec quatre joueurs de même cote :</p>
+    <section class="card stack"><h2>Matchs intergenres : le bonus féminin</h2><p>En simple comme en mixte, si un camp compte plus de femmes que celui d’en face, sa cote est baissée de ${WOMAN_BONUS} points par femme d’écart dans le calcul des chances. Une victoire lui rapporte donc plus, et rapporte moins à l’autre camp. Ces matchs portent une étiquette « intergenre » dans la liste. Points d’une victoire entre joueurs de même cote :</p>
       <table><thead><tr><th>Match</th><th class="n">Avec bonus</th><th class="n">En face</th></tr></thead><tbody>${[[0, 'Autant de femmes'], [1, 'Une femme de plus'], [2, 'Deux femmes de plus']].map(([n, l]) => { const p = withBonus(0.5, n); return `<tr><td>${l}</td><td class="n"><b>+${winPoints(p)}</b></td><td class="n"><b>+${winPoints(1 - p)}</b></td></tr>`; }).join('')}</tbody></table><p class="soft small">Ce bonus est une règle de Smashboard, pas de la FFBaD.</p></section>
     <section class="card stack"><h2>Toujours les mêmes ?</h2><p>À partir du 3e match entre les mêmes joueurs, dans la même discipline et en moins de 7 jours, les points sont divisés par deux, pour les gagnants comme pour les perdants. Variez les adversaires !</p></section>
     <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même.</p><p>La saison va du 1er septembre au 30 juin, sauf si le créateur du club a choisi d’autres dates. Les matchs joués entre deux saisons rapportent aussi des points et des badges, mais ils ne comptent ni dans le classement « Saison » ni pour les titres.</p><p>Votre titre, lui, suit tous vos points de la saison, simple, double et mixte réunis. Il repart de zéro à chaque nouvelle saison. Pour devenir une légende, il faut jouer souvent toute la saison, et réussir quelques exploits.</p>
