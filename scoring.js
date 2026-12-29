@@ -91,7 +91,7 @@ export function scoreMatches(matches) {
 
 // [id, nom, règle, paliers] ; # est remplacé par le nombre du palier. Sans palier : badge à décrocher une fois.
 /** Réactions possibles sur un match : [identifiant gardé en base, emoji, nom]. */
-export const REACTIONS = [['bravo', '👏', 'Bravo'], ['feu', '🔥', 'En feu'], ['rire', '😂', 'Mort de rire'], ['choc', '😱', 'Incroyable'], ['revanche', '😤', 'Revanche !']];
+export const REACTIONS = [['bravo', '👏', 'Bravo'], ['feu', '🔥', 'En feu'], ['sourire', '😊', 'Beau match'], ['rire', '😂', 'Mort de rire'], ['sueur', '😅', 'Eu chaud'], ['choc', '😱', 'Incroyable'], ['revanche', '😤', 'Revanche !'], ['caca', '💩', 'Match pourri']];
 
 export const TIERS = ['Bronze', 'Argent', 'Or', 'Diamant'];
 export const BADGES = [
