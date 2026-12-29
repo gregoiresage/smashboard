@@ -10,17 +10,23 @@ export const COTE_MAX = 4000;
 export const winProbability = (a, b) => 1 / (1 + 10 ** ((b - a) / SCALE));
 export const pairCote = (cotes) => cotes.reduce((s, c) => s + c, 0) / cotes.length;
 
+/** Cote retirée à une paire, dans le calcul des chances, pour chaque femme de plus que dans la paire d'en face. */
+export const WOMAN_BONUS = 100;
+/** Chances du camp A corrigées ; `women` : femmes du camp A moins femmes du camp B. */
+export const withBonus = (p, women) => {
+  if (!women) return p;
+  const odds = p / (1 - p) / 10 ** (women * WOMAN_BONUS / SCALE);
+  return odds / (1 + odds);
+};
 /**
- * Discipline d'un match d'après le tableau (F ou H) des joueurs de chaque camp : S simple, D double, M mixte,
- * I intergenre, quand les deux paires n'ont pas la même composition.
+ * Discipline et écart de femmes, d'après le tableau (F ou H) des joueurs de chaque camp. À 2 contre 2, c'est un double
+ * si les quatre joueurs sont du même tableau, sinon un mixte. Pas de bonus en simple.
  */
-export function discOf(a, b) {
-  if (a.length === 1) return 'S';
-  const women = (side) => side.filter((g) => g === 'F').length;
-  return women(a) !== women(b) ? 'I' : women(a) === 1 ? 'M' : 'D';
+export function matchKind(a, b) {
+  if (a.length === 1) return { disc: 'S', women: 0 };
+  const [x, y] = [a, b].map((side) => side.filter((g) => g === 'F').length);
+  return { disc: x === y && x !== 1 ? 'D' : 'M', women: x - y };
 }
-/** Cote utilisée : la FFBaD n'en a pas pour l'intergenre, on prend celle de double. */
-export const COTE_OF = { S: 's', D: 'd', M: 'm', I: 'd' };
 
 const FORMATS = { 21: 30, 15: 21 }; // points par set -> plafond
 
@@ -126,7 +132,7 @@ export function playerStats(playerId, scored) {
   const s = { played: 0, won: 0, points: 0, streak: 0, badges: [] };
   const got = new Set(), discs = new Set(), partners = new Map(), faced = new Set(), beaten = new Set();
   const losses = new Map(), days = new Map(), weeks = new Set(), wonWeeks = new Set();
-  const run = { S: 0, D: 0, M: 0, I: 0 }, best = { ...run };
+  const run = { S: 0, D: 0, M: 0 }, best = { ...run };
   let lost = 0, giants = 0;
   for (const m of scored) {
     const side = m.a.includes(playerId) ? 'A' : m.b.includes(playerId) ? 'B' : null;
@@ -143,7 +149,7 @@ export function playerStats(playerId, scored) {
     weeks.add(weekOf(m.played_at));
     const day = days.get(dayOf(m.played_at)) || { won: 0, discs: new Set() };
     days.set(dayOf(m.played_at), day);
-    if (m.disc !== 'I') day.discs.add(m.disc);
+    day.discs.add(m.disc);
     if (day.discs.size === 3) got.add('triathlon');
     const sets = m.sets.map(([a, b]) => (side === 'A' ? [a, b] : [b, a]));
     if (sets.some(([me, op]) => me > op && op <= 5)) got.add('eclair');
@@ -172,12 +178,12 @@ export function playerStats(playerId, scored) {
       if (losses.get(id) >= 3) got.add('bete');
       losses.set(id, 0);
     }
-    if (m.disc !== 'I') discs.add(m.disc);
+    discs.add(m.disc);
     if (discs.size === 3) got.add('complet');
     if (mate) {
       partners.set(mate, partners.get(mate) + 1);
       if (partners.get(mate) >= 5) got.add('duo');
-      const cotes = m.cotes?.[COTE_OF[m.disc]], ids = [...m.a, ...m.b];
+      const cotes = m.cotes?.[m.disc.toLowerCase()], ids = [...m.a, ...m.b];
       const [me, his] = cotes ? [cotes[ids.indexOf(playerId)], cotes[ids.indexOf(mate)]] : [];
       if (me && his && me - his >= 300) got.add('ascenseur');
     }

@@ -59,12 +59,12 @@ const METALS = [null, '#c97a3a', '#b9c3d6', '#ffc928', '#7fe6ff']; // bronze, ar
 /** Médaille ; `tier` (1 à 4) ajoute l'anneau et les étoiles du palier. */
 export const badgeIcon = (id, tier = 0) => `<svg class="medal" viewBox="-4 -4 56 56" aria-hidden="true">${tier ? `<circle cx="24" cy="24" r="25.500" fill="${METALS[tier]}" stroke="${INK}" stroke-width="2"/>` : ''}<circle cx="24" cy="24" r="${tier ? 20.5 : 22}" fill="${ICONS[id][0]}" stroke="${INK}" stroke-width="2.4"/><g fill="#fff"${tier ? ' transform="translate(2.4 2.4) scale(.9)"' : ''}>${ICONS[id][1]}</g></svg>`;
 
-// Disciplines : un joueur, deux joueurs, un homme et une femme (robe), deux hommes et une femme ; '' = toutes, un volant. [largeur, dessin]
+// Disciplines : un joueur, deux joueurs, un homme et une femme (robe) ; '' = toutes, un volant. [largeur, dessin]
 const MAN = (x) => `<circle cx="${x}" cy="5.500" r="3.500"/><path d="M${x - 5.5} 21v-5a5.500 5.500 0 0 1 11 0v5z"/>`;
 const WOMAN = (x) => `<circle cx="${x}" cy="5.500" r="3.500"/><path d="M${x - 2} 10.500h4l4.500 10.500h-13z"/>`;
 const DISCS = {
   '': [20, '<path d="M7.500 13L3 4.500q1.500-2 3.500-1.500L9 13zM12.500 13L17 4.500q-1.500-2-3.500-1.500L11 13zM9.300 13L8 2.500q2-1 4 0L10.700 13z"/><path d="M5 14.500h10v1.500a5 5 0 0 1-10 0z"/>'],
-  S: [14, MAN(7)], D: [26, MAN(7) + MAN(19)], M: [27, MAN(7) + WOMAN(20)], I: [39, MAN(7) + WOMAN(20) + MAN(32)],
+  S: [14, MAN(7)], D: [26, MAN(7) + MAN(19)], M: [27, MAN(7) + WOMAN(20)],
 };
 export const discIcon = (d) => `<svg class="disc" viewBox="0 0 ${DISCS[d][0]} 22" width="${DISCS[d][0] * 0.8}" height="17.600" fill="currentColor" aria-hidden="true">${DISCS[d][1]}</svg>`;
 
