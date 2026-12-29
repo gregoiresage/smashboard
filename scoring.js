@@ -38,6 +38,17 @@ export function validSet([a, b], target = 21) {
   return hi === cap && (lo === cap - 1 || lo === cap - 2);
 }
 
+/** Explique pourquoi un score de set est impossible ; '' s'il est valide. */
+export function setError([a, b], target = 21) {
+  if (validSet([a, b], target)) return '';
+  const cap = FORMATS[target], hi = Math.max(a, b), lo = Math.min(a, b);
+  if (!Number.isInteger(a) || !Number.isInteger(b) || lo < 0) return 'Indiquez des nombres entiers.';
+  if (hi < target) return `Le vainqueur du set doit avoir au moins ${target} points.`;
+  if (hi > cap) return `Un set s’arrête à ${cap} points au maximum.`;
+  if (hi - lo < 2) return `Il faut 2 points d’écart, sauf à ${cap}-${cap - 1}.`;
+  return `Au-delà de ${target}, le set s’arrête dès 2 points d’écart : ${hi}-${hi - 2}, ou ${target}-${Math.min(lo, target - 2)} ?`;
+}
+
 /** Renvoie 'A' ou 'B', ou null si le score n'est pas celui d'un match terminé. */
 export function matchWinner(sets, target = 21) {
   if (!Array.isArray(sets) || sets.length < 2 || sets.length > 3) return null;

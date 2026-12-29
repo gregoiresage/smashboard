@@ -56,6 +56,16 @@ test('scores de sets', () => {
   for (const s of [[21, 19], [22, 20], [30, 29], [30, 28], [0, 21]]) assert.ok(r.validSet(s), s.join('-'));
   for (const s of [[21, 20], [23, 20], [31, 29], [30, 27], [20, 18]]) assert.ok(!r.validSet(s), s.join('-'));
   assert.ok(r.validSet([15, 13], 15) && r.validSet([21, 20], 15) && !r.validSet([15, 14], 15));
+  // sets de 15 : la liste complète des scores possibles, et une explication pour tous les autres
+  const possible = [...Array.from({ length: 14 }, (_, i) => `15-${i}`), '16-14', '17-15', '18-16', '19-17', '20-18', '21-19', '21-20'];
+  for (let a = 0; a <= 32; a++) for (let b = 0; b <= 32; b++) {
+    const good = possible.includes(`${Math.max(a, b)}-${Math.min(a, b)}`);
+    assert.equal(r.validSet([a, b], 15), good, `${a}-${b}`);
+    assert.equal(r.setError([a, b], 15) === '', good, `${a}-${b}`);
+  }
+  assert.match(r.setError([18, 3], 15), /18-16, ou 15-3/);
+  assert.match(r.setError([15, 14], 15), /2 points d’écart/);
+  for (const s of [[[15, 3]], [[15, 3], [3, 15]], [[15, 3], [15, 3], [15, 3]], [[15, 3], [15, 14]], [[15.5, 3], [15, 3]], [['15', 3], [15, 3]], [[15, -1], [15, 3]], 'x', null]) assert.equal(r.matchWinner(s, 15), null, JSON.stringify(s));
   assert.equal(r.matchWinner([[21, 3], [10, 21], [21, 5]]), 'A');
   assert.equal(r.matchWinner([[21, 3], [21, 5], [21, 5]]), null);
   assert.equal(r.matchWinner([[21, 3], [3, 21]]), null);

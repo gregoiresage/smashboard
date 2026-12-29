@@ -1,4 +1,4 @@
-import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, validSet, matchKind, withBonus, WOMAN_BONUS } from '/scoring.js';
+import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS } from '/scoring.js';
 import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 
@@ -356,7 +356,7 @@ async function matchForm({ c, me, byId, body }, mid) {
     <div class="court"><div class="lines halves"><div id="A"></div><div id="B"></div></div><p class="odds" aria-live="polite"></p></div>
     <div id="cotes"></div>
     <div><h2>Score</h2><p class="soft small">2 sets gagnants de ${old?.target || 15} points.</p></div>
-    <div class="sets">${[0, 1, 2].map((i) => `<div class="set" ${i === 2 ? 'id="set3" hidden' : ''}><span>${i + 1}${i ? 'e' : 'er'} set</span>${[0, 1].map((s) => `<input name="s${i}${s}" type="number" inputmode="numeric" min="0" max="30" aria-label="Set ${i + 1}, ${s ? 'camp de droite' : 'camp de gauche'}" value="${old?.sets[i]?.[s] ?? ''}" required ${i === 2 ? 'disabled' : ''}>`).join('<span>-</span>')}</div>`).join('')}</div>
+    <div class="sets">${[0, 1, 2].map((i) => `<div class="set" ${i === 2 ? 'id="set3" hidden' : ''}><span>${i + 1}${i ? 'e' : 'er'} set</span>${[0, 1].map((s) => `<input name="s${i}${s}" type="number" inputmode="numeric" min="0" max="30" aria-label="Set ${i + 1}, ${s ? 'camp de droite' : 'camp de gauche'}" value="${old?.sets[i]?.[s] ?? ''}" required ${i === 2 ? 'disabled' : ''}>`).join('<span>-</span>')}<p class="oops small" id="oops${i}" aria-live="polite"></p></div>`).join('')}</div>
     <label>Date<input name="played_at" type="date" required max="${today()}" value="${old ? new Date(old.played_at).toISOString().slice(0, 10) : today()}"></label>
     <p class="error" role="alert"></p><div class="row send"><button class="primary">${old ? 'Enregistrer la correction' : 'Enregistrer le match'}</button>${old ? '<button type="button" id="del" class="danger">Supprimer le match</button>' : ''}</div></form>`;
   const ids = (s) => [sel[s + 1], pairs ? sel[s + 2] : null].filter(Boolean);
@@ -407,12 +407,20 @@ async function matchForm({ c, me, byId, body }, mid) {
   draw();
   // Le 3e set n'apparaît que si chaque camp a gagné un des deux premiers. Caché, il garde sa saisie mais n'est pas envoyé.
   const third = $('#set3', body);
-  const decider = () => {
-    const w = [0, 1].map((i) => { const [a, b] = [0, 1].map((s) => $(`[name=s${i}${s}]`, body).value); return a !== '' && b !== '' && validSet([Number(a), Number(b)], old?.target || 15) ? Number(a) > Number(b) : null; });
+  const decider = (e) => {
+    const w = [0, 1, 2].map((i) => {
+      const inputs = [0, 1].map((s) => $(`[name=s${i}${s}]`, body)), empty = inputs.some((x) => x.value === ''), score = inputs.map((x) => Number(x.value));
+      const problem = empty ? '' : setError(score, old?.target || 15), note = $(`#oops${i}`, body);
+      inputs[1].setCustomValidity(problem); // empêche l'envoi
+      // le message s'affiche en quittant la case, pas pendant la frappe ; ensuite il suit la saisie
+      if (!problem || note.textContent || (e?.type === 'change' && inputs.includes(e.target))) note.textContent = problem;
+      inputs.forEach((x) => x.setAttribute('aria-invalid', !!note.textContent));
+      return empty || problem ? null : score[0] > score[1];
+    }).slice(0, 2);
     third.hidden = w.includes(null) || w[0] === w[1];
     $$('input', third).forEach((x) => { x.disabled = third.hidden; });
   };
-  $$('.set input', body).forEach((x) => x.addEventListener('input', decider));
+  $$('.set input', body).forEach((x) => ['input', 'change'].forEach((t) => x.addEventListener(t, decider)));
   decider();
   onSubmit($('form', body), async (f) => {
     const sets = (third.hidden ? [0, 1] : [0, 1, 2]).map((i) => [0, 1].map((s) => (f[`s${i}${s}`] === '' ? null : Number(f[`s${i}${s}`]))));
