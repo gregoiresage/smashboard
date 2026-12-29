@@ -349,7 +349,7 @@ async function matchForm({ c, me, byId, body }, mid) {
   };
   const sel = { a1: old?.a[0] ?? me.id, a2: old?.a[1], b1: old?.b[0], b2: old?.b[1] };
   const options = (v) => `<option value="">Choisir</option>` + c.players.filter((p) => p.active || p.id === v).map((p) => `<option value="${p.id}" ${p.id === v ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-  const pick = (k, label) => `<label>${label}<select name="${k}" required>${options(sel[k])}</select><span class="rate" data-rate="${k}"></span></label>`;
+  const pick = (k) => `<div><select name="${k}" required aria-label="${k[0] === 'a' ? 'Camp de gauche' : 'Camp de droite'}, joueur ${k[1]}">${options(sel[k])}</select><span class="rate" data-rate="${k}"></span></div>`;
   body.innerHTML = `<form class="card stack"><h2>${old ? 'Corriger le match' : 'Déclarer un match'}</h2>
     <div class="seg sizes" role="group" aria-label="Nombre de joueurs">${[['', 'S', '1 contre 1'], ['2', 'D', '2 contre 2']].map(([k, d, l]) => `<button type="button" data-d="${k}">${discIcon(d)}<span>${l}</span></button>`).join('')}</div>
     <p id="kind" aria-live="polite"></p>
@@ -412,7 +412,7 @@ async function matchForm({ c, me, byId, body }, mid) {
   const draw = () => {
     const seen = new Set();
     for (const k of pairs ? ['a1', 'b1', 'a2', 'b2'] : ['a1', 'b1']) { if (seen.has(sel[k])) sel[k] = undefined; seen.add(sel[k]); }
-    for (const s of ['a', 'b']) $('#' + s.toUpperCase()).innerHTML = '<div class="faces"></div>' + pick(s + '1', pairs ? 'Joueur 1' : 'Joueur') + (pairs ? pick(s + '2', 'Joueur 2') : '');
+    for (const s of ['a', 'b']) $('#' + s.toUpperCase()).innerHTML = '<div class="faces"></div>' + pick(s + '1') + (pairs ? pick(s + '2') : '');
     $$('[data-d]').forEach((b) => b.setAttribute('aria-pressed', !!b.dataset.d === pairs));
     $$('.halves select').forEach((x) => x.addEventListener('change', () => { sel[x.name] = Number(x.value) || undefined; taken(); detect(); cotes(); odds(); }));
     taken(); detect(); cotes(); odds();
