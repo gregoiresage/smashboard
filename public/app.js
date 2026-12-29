@@ -1,5 +1,5 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, validSet, matchKind, withBonus, WOMAN_BONUS } from '/scoring.js';
-import { mascot, badgeIcon, discIcon, podiumIcon } from '/art.js';
+import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -229,7 +229,7 @@ function board({ c, me, body, reload }) {
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
   const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
   body.innerHTML = `${filters(c)}
-    ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}</div><div class="more"><button type="button" id="share">Partager le podium</button></div>` : ''}
+    ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}<button type="button" id="share" aria-label="Partager le podium" title="Partager le podium">${shareIcon}</button></div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong> ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}
     <p><a href="#/points">Comment sont comptés les points ?</a></p>`;

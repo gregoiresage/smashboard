@@ -70,3 +70,5 @@ export const discIcon = (d) => `<svg class="disc" viewBox="0 0 ${DISCS[d][0]} 22
 
 /** Médaille de podium d'une saison : or (1), argent (2) ou bronze (3), avec son ruban. */
 export const podiumIcon = (place) => `<svg class="medal" viewBox="-4 -4 56 56" aria-hidden="true"><g stroke="${INK}" stroke-width="2.4" stroke-linejoin="round"><path d="M11-1h10l7 17-8 5z" fill="#4a3fd6"/><path d="M37-1H27l-7 17 8 5z" fill="#ff7a6b"/><circle cx="24" cy="31" r="17" fill="${METALS[4 - place]}"/></g><circle cx="24" cy="31" r="12.500" fill="none" stroke="#fff" stroke-width="2" opacity=".75"/><text x="24" y="38" text-anchor="middle" font-size="20" font-weight="700" font-family="Fredoka, sans-serif" fill="${INK}">${place}</text></svg>`;
+
+export const shareIcon = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M17 5.500L7 12l10 6.500" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><g fill="currentColor"><circle cx="17.500" cy="5.200" r="3.200"/><circle cx="6.500" cy="12" r="3.200"/><circle cx="17.500" cy="18.800" r="3.200"/></g></svg>';
