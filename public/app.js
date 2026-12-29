@@ -397,11 +397,18 @@ async function matchForm({ c, me, byId, body }, mid) {
     $('.odds').innerHTML = `<strong>${gap < 0.06 ? 'Ça va se jouer au filet !' : gap < 0.2 ? 'Léger avantage à ' + (p > 0.5 ? 'gauche' : 'droite') : gap < 0.35 ? 'Exploit en vue à ' + (p > 0.5 ? 'droite' : 'gauche') + ' ?' : 'David contre Goliath !'}</strong>
       <span>Gauche : ${Math.round(p * 100)} %, +${winPoints(p)} si victoire</span><span>Droite : ${Math.round((1 - p) * 100)} %, +${winPoints(1 - p)} si victoire</span>`;
   };
+  // Un joueur n'est qu'à une place : il est grisé dans les autres listes.
+  const taken = () => {
+    const lists = $$('.halves select'), used = lists.map((x) => x.value).filter(Boolean);
+    for (const x of lists) for (const o of x.options) o.disabled = o.value !== x.value && used.includes(o.value);
+  };
   const draw = () => {
+    const seen = new Set();
+    for (const k of pairs ? ['a1', 'b1', 'a2', 'b2'] : ['a1', 'b1']) { if (seen.has(sel[k])) sel[k] = undefined; seen.add(sel[k]); }
     for (const s of ['a', 'b']) $('#' + s.toUpperCase()).innerHTML = '<div class="faces"></div>' + pick(s + '1', pairs ? 'Joueur 1' : 'Joueur') + (pairs ? pick(s + '2', 'Joueur 2') : '');
     $$('[data-d]').forEach((b) => b.setAttribute('aria-pressed', !!b.dataset.d === pairs));
-    $$('.halves select').forEach((x) => x.addEventListener('change', () => { sel[x.name] = Number(x.value) || undefined; detect(); cotes(); odds(); }));
-    detect(); cotes(); odds();
+    $$('.halves select').forEach((x) => x.addEventListener('change', () => { sel[x.name] = Number(x.value) || undefined; taken(); detect(); cotes(); odds(); }));
+    taken(); detect(); cotes(); odds();
   };
   $$('[data-d]').forEach((b) => b.addEventListener('click', () => { pairs = !!b.dataset.d; draw(); }));
   draw();

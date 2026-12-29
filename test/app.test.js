@@ -241,6 +241,7 @@ test('parcours complet', async (t) => {
   assert.equal((await owner('PATCH', `/clubs/${id}/matches/${inter.made}`, { ...match, a: [903, 901], b: [902, 904] })).status, 200);
   assert.equal((await feed(bob, `id=${inter.made}`)).matches[0].prob_a, 0.5);
   assert.equal(await kindOf([903, 904], [901]), 400);
+  for (const [a, b] of [[[903, 903], [901, 902]], [[903, 904], [901, 901]], [[903, 904], [904, 901]], [[903], [903]], [[903, '903'], [901, 902]]]) assert.equal(await kindOf(a, b), 400, `joueur en double : ${a} contre ${b}`);
   assert.equal(await kindOf([903], [901, 902]), 400);
   for (const x of [inter, ...others]) assert.equal((await owner('DELETE', `/clubs/${id}/matches/${x.made}`)).status, 200);
   await db.execute('DELETE FROM players WHERE id>900');
