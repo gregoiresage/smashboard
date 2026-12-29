@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createClient } from '@libsql/client';
 import * as rules from './scoring.js';
-import * as publicClubs from './clubs-api.js';
 import * as myffbad from './ffbad.js';
 import { minorOf } from './ffbad.js';
 
@@ -133,7 +132,7 @@ function inPeriod(period, dates) {
   return (m) => m.played_at >= from;
 }
 
-export async function createApp({ url = 'file:data/smashboard.db', authToken, client, clubsApi = publicClubs, ffbad = myffbad, production = false, superPassword = '' } = {}) {
+export async function createApp({ url = 'file:data/smashboard.db', authToken, client, ffbad = myffbad, production = false, superPassword = '' } = {}) {
   if (!client && url === 'file:data/smashboard.db') mkdirSync('data', { recursive: true });
   const db = client || createClient({ url, authToken });
   await db.executeMultiple(SCHEMA);
@@ -369,19 +368,17 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['GET', /^\/api\/search$/, null, async ({ query }) => {
       const q = str(query.get('q'), 'Recherche', 80, 2);
       const like = '%' + clubKey(q, '').replace(/ /g, '%') + '%';
-      const local = await all('SELECT id,siren,ffbad_code,name,city,postcode FROM clubs WHERE key LIKE ? OR lower(city) LIKE ? OR ffbad_code=? LIMIT 20', like, '%' + q.toLowerCase() + '%', q.toUpperCase());
-      // MyFFBaD d'abord ; s'il ne répond pas, l'annuaire de l'État.
+      const local = await all('SELECT id,ffbad_code,name,city,postcode FROM clubs WHERE key LIKE ? OR lower(city) LIKE ? OR ffbad_code=? LIMIT 20', like, '%' + q.toLowerCase() + '%', q.toUpperCase());
       let found = [], source = 'ffbad';
       try { found = await ffbad.searchClubs(q); } catch (e) {
         console.error('clubs :', e.message);
-        source = 'etat';
-        try { found = await clubsApi.searchClubs(q); } catch (e2) { source = null; console.error(e2.message); }
+        source = null; // MyFFBaD ne répond pas : seulement les clubs déjà créés ici
       }
       const results = local.map((c) => ({ ...c, club_id: c.id }));
       const keys = found.map((c) => clubKey(c.name, c.postcode)), marks = found.map(() => '?').join();
-      const known = found.length ? await all(`SELECT id,siren,key,ffbad_code FROM clubs WHERE siren IN (${marks}) OR key IN (${marks}) OR ffbad_code IN (${marks})`, ...found.map((c) => c.siren ?? null), ...keys, ...found.map((c) => c.ffbad_code ?? null)) : [];
+      const known = found.length ? await all(`SELECT id,key,ffbad_code FROM clubs WHERE key IN (${marks}) OR ffbad_code IN (${marks})`, ...keys, ...found.map((c) => c.ffbad_code)) : [];
       found.forEach((c, i) => {
-        const id = known.find((k) => (c.siren && k.siren === c.siren) || (c.ffbad_code && k.ffbad_code === c.ffbad_code) || k.key === keys[i])?.id ?? null;
+        const id = known.find((k) => k.ffbad_code === c.ffbad_code || k.key === keys[i])?.id ?? null;
         if (!id || !results.some((r) => r.club_id === id)) results.push({ ...c, club_id: id });
       });
       return { results, source };
@@ -391,21 +388,13 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       limit('create:' + ip, 10);
       const playerName = str(body.player, 'Votre nom', 60, 2);
       const me = profile(body);
-      let info, ffbadCode = ffbadCodeOf(body.ffbad_code);
-      if (body.from === 'ffbad') {
-        let list;
-        try { list = await ffbad.searchClubs(ffbadCode || ''); } catch { fail(502, 'MyFFBaD ne répond pas. Réessayez dans quelques minutes.'); }
-        info = list.find((c) => c.ffbad_code === ffbadCode) || fail(404, 'Club introuvable sur MyFFBaD.');
-        info = { ...info, siren: null };
-      } else if (body.siren) {
-        if (!/^\d{9}$/.test(body.siren)) fail(400, 'Numéro de club invalide.');
-        try { info = await clubsApi.clubBySiren(body.siren); } catch { fail(502, 'L’annuaire des clubs ne répond pas. Réessayez dans un instant.'); }
-        if (!info) fail(404, 'Club introuvable dans l’annuaire.');
-        if (ffbadCode) info = { ...info, ffbad_id: await ffbadNumOf(ffbadCode) };
-      } else fail(400, 'Choisissez votre club dans les résultats de la recherche.');
+      const ffbadCode = ffbadCodeOf(body.ffbad_code) || fail(400, 'Choisissez votre club dans les résultats de la recherche.');
+      let list;
+      try { list = await ffbad.searchClubs(ffbadCode); } catch { fail(502, 'MyFFBaD ne répond pas. Réessayez dans quelques minutes.'); }
+      const info = list.find((c) => c.ffbad_code === ffbadCode) || fail(404, 'Club introuvable sur MyFFBaD.');
       const pass = await newPassword(body.password);
       const key = clubKey(info.name, info.postcode);
-      const findClub = () => one('SELECT id FROM clubs WHERE key=? OR siren=? OR ffbad_code=?', key, info.siren, ffbadCode);
+      const findClub = () => one('SELECT id FROM clubs WHERE key=? OR ffbad_code=?', key, ffbadCode);
       const refuse = (c) => fail(409, 'Ce club a déjà un leaderboard.', { club_id: c.id });
       const existing = await findClub();
       if (existing) refuse(existing);
@@ -415,7 +404,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       let r;
       try {
         r = await batch([
-          ['INSERT INTO clubs(siren,name,city,postcode,key,code,admin_pass,created_at,ffbad_code,ffbad_num) VALUES(?,?,?,?,?,?,?,?,?,?)', info.siren, info.name, info.city, info.postcode, key, code, pass, Date.now(), ffbadCode, info.ffbad_id ?? null],
+          ['INSERT INTO clubs(name,city,postcode,key,code,admin_pass,created_at,ffbad_code,ffbad_num) VALUES(?,?,?,?,?,?,?,?,?)', info.name, info.city, info.postcode, key, code, pass, Date.now(), ffbadCode, info.ffbad_id ?? null],
           [sql.replace('VALUES(?', 'VALUES((SELECT id FROM clubs WHERE code=?)'), code, ...args],
         ]);
       } catch (e) {
@@ -425,7 +414,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       }
       const id = Number(r[0].lastInsertRowid);
       await openSession(id, true, res);
-      if (ffbadCode) preload(id);
+      preload(id);
       return { id, player_id: Number(r[1].lastInsertRowid) };
     }],
 

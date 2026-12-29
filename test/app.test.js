@@ -77,15 +77,15 @@ test('3e match identique en 7 jours : points divisés par deux', () => {
 });
 
 test('parcours complet', async (t) => {
-  const clubsApi = { searchClubs: async () => [{ siren: '123456789', name: 'BAD TEST', city: 'BREST', postcode: '29200' }], clubBySiren: async (s) => ({ siren: s, city: 'BREST', postcode: '29200', name: { 222222222: 'Club Jumeau', 333333333: 'Club Robot', 444444444: 'Autre nom' }[s] || 'BAD TEST' }) };
-  let ffbadDown = true;
-  const ffbad = { searchClubs: async (q) => { if (ffbadDown) throw new Error('en panne (voulu)'); if (['ROB56', 'AB13-29'].includes(q)) return [{ ffbad_id: '9', ffbad_code: q }]; return [{ ffbad_id: '9', ffbad_code: 'TST29', name: 'CLUB FFBAD', city: 'QUIMPER', postcode: '29000' }]; } };
+  let ffbadDown = false;
+  const clubs = [['BAD29', 'BAD TEST'], ['JUM29', 'Club Jumeau'], ['ROB56', 'Club Robot'], ['AB13-29', 'Autre nom']].map(([ffbad_code, name]) => ({ ffbad_id: '9', ffbad_code, name, city: 'BREST', postcode: '29200' }));
+  const ffbad = { searchClubs: async (q) => { if (ffbadDown) throw new Error('en panne (voulu)'); const hit = clubs.filter((c) => c.ffbad_code === q); return hit.length ? hit : [{ ffbad_id: '9', ffbad_code: 'TST29', name: 'CLUB FFBAD', city: 'QUIMPER', postcode: '29000' }]; } };
   const people = [{ ffbad_id: '70', licence: '07000070', name: 'Zoé TEST', gender: 'F', club: 'TST29', club_id: '9', category: 'Sen', series: ['D9', null, null] }, { ffbad_id: '71', licence: '07000071', name: 'Luc TEST', gender: 'H', club: 'TST29', club_id: '9', category: 'Jun2', series: ['D9', 'D9', 'D9'] }];
   let official = { date: new Date().toISOString().slice(0, 10), s: 1000, d: null, m: 900 };
   ffbad.searchPlayers = async (q) => people.filter((p) => p.licence === q || p.name.includes(q));
   ffbad.clubPlayers = async () => people;
   ffbad.ranking = async () => { if (ffbadDown) throw new Error('en panne (voulu)'); return official; };
-  const { server, db } = await createApp({ url: ':memory:', clubsApi, ffbad, superPassword: 'super-mot-de-passe' });
+  const { server, db } = await createApp({ url: ':memory:', ffbad, superPassword: 'super-mot-de-passe' });
   await new Promise((ok) => server.listen(0, ok));
   t.after(() => server.close());
   const device = () => {
@@ -100,30 +100,37 @@ test('parcours complet', async (t) => {
     };
   };
   const insert = async (clubId, name, gender) => Number((await db.execute({ sql: 'INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,400,400,400,0,0)', args: [clubId, name, gender] })).lastInsertRowid);
-  const race = await Promise.all([device(), device()].map((d) => d('POST', '/clubs', { siren: '222222222', player: 'Jo', gender: 'H', password: 'motdepasse-test' })));
+  const race = await Promise.all([device(), device()].map((d) => d('POST', '/clubs', { ffbad_code: 'JUM29', player: 'Jo', gender: 'H', password: 'motdepasse-test' })));
   assert.deepEqual(race.map((r) => r.status).sort(), [200, 409], 'créations simultanées');
 
   const owner = device(), ana = device(), bob = device(), stranger = device();
-  const form = { siren: '123456789', player: 'Léa', gender: 'F', cote_s: 1000, password: 'motdepasse-test' };
+  const form = { ffbad_code: 'BAD29', player: 'Léa', gender: 'F', cote_s: 1000, password: 'motdepasse-test' };
   const { id, player_id: lea } = await owner('POST', '/clubs', form);
+  // ce club sert ensuite de club ancien, créé sans code FFBaD : on attend la fin du chargement de sa liste, puis on l'enlève
+  for (let i = 0; i < 100 && !(await db.execute(`SELECT roster_at FROM clubs WHERE id=${id}`)).rows[0].roster_at; i++) await new Promise((ok) => setTimeout(ok, 10));
+  await db.batch([`UPDATE clubs SET ffbad_code=NULL,ffbad_num=NULL,roster_at=NULL WHERE id=${id}`, `DELETE FROM roster WHERE club_id=${id}`], 'write');
   assert.equal((await stranger('POST', '/clubs', form)).club_id, id, 'doublon signalé');
-  assert.equal((await stranger('POST', '/clubs', { ...form, siren: undefined, name: 'Club inventé', city: 'Brest', postcode: '29200' })).status, 400, 'pas de création à la main');
+  assert.equal((await stranger('POST', '/clubs', { ...form, ffbad_code: undefined, siren: '123456789', name: 'Club inventé', city: 'Brest', postcode: '29200' })).status, 400, 'pas de création à la main');
   assert.equal((await stranger('GET', '/search?q=bad')).results[0].club_id, id);
   assert.equal((await stranger('GET', `/clubs/${id}`)).players, undefined, 'noms cachés sans code');
   for (const who of [stranger, owner]) assert.equal((await who('POST', `/clubs/${id}/players`, { name: 'X Y', gender: 'F' })).status, 404, 'pas de joueur à la main');
   assert.equal((await stranger('POST', `/clubs/${id}/ffbad/players`, { ffbad_id: '70' })).status, 401);
 
-  assert.equal((await stranger('GET', '/search?q=bad')).source, 'etat', 'secours');
+  ffbadDown = true;
+  const down = await stranger('GET', '/search?q=bad');
+  assert.deepEqual([down.source, down.results.map((c) => c.club_id)], [null, [id]], 'MyFFBaD en panne : clubs déjà créés seulement');
+  assert.equal((await stranger('POST', '/clubs', { ...form, ffbad_code: 'TST29' })).status, 502);
   ffbadDown = false;
+  assert.equal((await stranger('POST', '/clubs', { ...form, ffbad_code: 'ZZZ99' })).status, 404, 'code inconnu');
   const hit = await stranger('GET', '/search?q=quimper');
   assert.deepEqual([hit.source, hit.results[0].ffbad_code, hit.results[0].club_id], ['ffbad', 'TST29', null]);
-  const quimper = await device()('POST', '/clubs', { from: 'ffbad', ffbad_code: 'TST29', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
+  const quimper = await device()('POST', '/clubs', { ffbad_code: 'TST29', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
   assert.equal(quimper.status, 200);
   assert.equal((await stranger('GET', '/search?q=quimper')).results[0].club_id, quimper.id);
 
   // joueurs et cotes depuis MyFFBaD
   const yann = device();
-  const q2 = await yann('POST', '/clubs', { siren: '333333333', ffbad_code: 'ROB56', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
+  const q2 = await yann('POST', '/clubs', { ffbad_code: 'ROB56', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
   const at = `/clubs/${q2.id}`;
   assert.equal((await stranger('GET', at + '/ffbad/roster')).status, 401);
   // ancienne fiche sans licence : reliée toute seule, sans tenir compte des accents ni de l'ordre
@@ -278,7 +285,7 @@ test('parcours complet', async (t) => {
   await db.execute(`UPDATE matches SET cotes=NULL WHERE id=${last.id}`);
   await db.execute(`UPDATE players SET at_s=1,at_d=1,at_m=1 WHERE id IN (${last.a1},${last.b1})`);
   await db.execute(`UPDATE players SET cote_s=cote_s+7 WHERE id=${last.a1}`);
-  const again = async () => { await createApp({ client: db, clubsApi, ffbad }); return (await db.execute(`SELECT cotes FROM matches WHERE id=${last.id}`)).rows[0].cotes; };
+  const again = async () => { await createApp({ client: db, ffbad }); return (await db.execute(`SELECT cotes FROM matches WHERE id=${last.id}`)).rows[0].cotes; };
   assert.equal(await again(), null, 'cote changée depuis : inconnue');
   const [ca, cb] = JSON.parse(last.cotes).s;
   await db.execute(`UPDATE players SET cote_s=${ca} WHERE id=${last.a1}`);
@@ -293,7 +300,7 @@ test('parcours complet', async (t) => {
   assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code: 'ab13-29' })).status, 200, 'complété une fois');
   for (const ffbad_code of ['ROB56', 'TST29', '']) assert.equal((await owner('PATCH', `/clubs/${id}`, { ffbad_code })).status, 403, 'définitif');
   assert.equal((await owner('GET', `/clubs/${id}`)).ffbad_code, 'AB13-29');
-  const twin = await stranger('POST', '/clubs', { ...form, siren: '444444444', ffbad_code: 'AB13-29' });
+  const twin = await stranger('POST', '/clubs', { ...form, ffbad_code: 'AB13-29' });
   assert.deepEqual([twin.status, twin.club_id], [409, id], 'même code : même club');
 
   // la licence ne se saisit pas
@@ -464,9 +471,9 @@ test('badges', () => {
 });
 
 test('super admin et mot de passe perdu', async (t) => {
-  const clubsApi = { searchClubs: async () => [], clubBySiren: async (s) => ({ siren: s, name: 'Club ' + s, city: 'BREST', postcode: '29200' }) };
+  const ffbad = { searchClubs: async (q) => [{ ffbad_id: '9', ffbad_code: q, name: 'Club ' + q, city: 'BREST', postcode: '29200' }], clubPlayers: async () => [] };
   const start = async (superPassword) => {
-    const { server, db } = await createApp({ url: ':memory:', clubsApi, superPassword });
+    const { server, db } = await createApp({ url: ':memory:', ffbad, superPassword });
     await new Promise((ok) => server.listen(0, ok));
     t.after(() => server.close());
     return { db, device: () => {
@@ -484,8 +491,8 @@ test('super admin et mot de passe perdu', async (t) => {
 
   const { db, device } = await start('super-mot-de-passe');
   const [owner, thief, boss, visitor] = [device(), device(), device(), device()];
-  const { id } = await owner('POST', '/clubs', { siren: '123456789', player: 'Léa', gender: 'F', password: 'premier-mot' });
-  const { id: other } = await thief('POST', '/clubs', { siren: '987654321', player: 'Tom', gender: 'H', password: 'autre-mot-de-passe' });
+  const { id } = await owner('POST', '/clubs', { ffbad_code: 'AAA29', player: 'Léa', gender: 'F', password: 'premier-mot' });
+  const { id: other } = await thief('POST', '/clubs', { ffbad_code: 'BBB29', player: 'Tom', gender: 'H', password: 'autre-mot-de-passe' });
 
   // changement par le créateur
   assert.equal((await owner('POST', `/clubs/${id}/password`, { current: 'faux', password: 'deuxieme-mot' })).status, 401);
@@ -509,7 +516,7 @@ test('super admin et mot de passe perdu', async (t) => {
   const { token: old } = await boss('POST', `/super/clubs/${id}/reset`, {});
   const { token } = await boss('POST', `/super/clubs/${id}/reset`, {});
   assert.equal((await visitor('POST', '/reset/check', { token: old })).status, 404, 'remplacé par le nouveau');
-  assert.equal((await visitor('POST', '/reset/check', { token })).name, 'Club 123456789');
+  assert.equal((await visitor('POST', '/reset/check', { token })).name, 'Club AAA29');
   assert.equal((await visitor('POST', '/reset', { token, password: 'court' })).status, 400);
   assert.ok(!JSON.stringify((await db.execute('SELECT * FROM resets')).rows).includes(token), 'jamais gardé en clair');
   assert.equal((await visitor('POST', '/reset', { token, password: 'troisieme-mot' })).id, id);
@@ -523,7 +530,7 @@ test('super admin et mot de passe perdu', async (t) => {
 
   assert.equal((await boss('DELETE', `/super/requests/${view.requests[0].id}`, {})).status, 200);
   assert.equal((await boss('DELETE', `/super/clubs/${other}`, { name: 'faux' })).status, 400);
-  assert.equal((await boss('DELETE', `/super/clubs/${other}`, { name: 'Club 987654321' })).status, 200);
+  assert.equal((await boss('DELETE', `/super/clubs/${other}`, { name: 'Club BBB29' })).status, 200);
   assert.deepEqual((({ clubs, requests }) => [clubs.map((c) => c.id), requests.length])(await boss('GET', '/super/clubs')), [[id], 0]);
   assert.equal((await boss('POST', '/super/logout', {})).status, 200);
   assert.equal((await boss('GET', '/super/clubs')).status, 401);

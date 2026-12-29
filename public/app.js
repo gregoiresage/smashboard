@@ -132,7 +132,7 @@ async function home() {
   onSubmit($('#search'), async ({ q }) => {
     const { results, source } = await api('GET', '/search?q=' + encodeURIComponent(q));
     $('#results').innerHTML = `<div class="card stack"><h2>${results.length ? 'Clubs trouvés' : 'Aucun club trouvé'}</h2>
-      ${source === 'etat' ? '<p class="soft small">MyFFBaD ne répond pas : voici les clubs de l’annuaire de l’État.</p>' : source ? '' : '<p class="error">Les annuaires ne répondent pas. Seuls les clubs déjà créés ici sont affichés.</p>'}
+      ${source ? '' : '<p class="error">MyFFBaD ne répond pas. Seuls les clubs déjà créés ici sont affichés : pour créer le vôtre, réessayez dans quelques minutes.</p>'}
       <ul class="list">${results.map((c, i) => `<li class="row between"><span><strong>${esc(c.name)}</strong><br><span class="soft small">${esc(c.postcode)} ${esc(c.city)}${c.ffbad_code ? `, ${esc(c.ffbad_code)}` : ''}</span></span>
         ${c.club_id ? `<a class="btn" href="#/club/${c.club_id}">Rejoindre</a>` : `<button data-new="${i}">Créer le leaderboard</button>`}</li>`).join('')}</ul>
       <p class="soft small">Votre club n’apparaît pas ? Essayez son nom complet, sa ville ou son sigle FFBaD, comme ABC35.</p></div>`;
@@ -145,13 +145,12 @@ function create() {
   if (!draft) { location.replace('#/'); return; }
   main.innerHTML = `<form class="card stack"><h1>Créer le leaderboard</h1>
     <p><strong>${esc(draft.name)}</strong>, ${esc(draft.postcode)} ${esc(draft.city)}</p>
-    ${draft.ffbad_code ? '' : `<label>Code FFBaD du club<input name="ffbad_code" maxlength="20" autocomplete="off" autocapitalize="characters"><small>C’est le sigle affiché sur MyFFBaD, comme ABC35. Il sert à charger les joueurs et ne pourra plus être changé. Laissez vide si MyFFBaD ne répond pas : vous l’ajouterez dans les réglages.</small></label>`}
     <h2>Vous</h2><label>Prénom et nom<input name="player" required minlength="2" maxlength="60" autocomplete="name"></label>${cotesFields()}
     <h2>Accès créateur</h2><label>Mot de passe<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum. Il ouvre les réglages du club sur un autre appareil. Notez-le : en cas de perte, il faut écrire au responsable du site.</small></label>
     <p class="error" role="alert"></p><button class="primary">Créer le leaderboard</button></form>`;
   onSubmit($('form'), async (f) => {
     try {
-      const r = await api('POST', '/clubs', { ...f, siren: draft.siren, ...(draft.ffbad_code && { from: 'ffbad', ffbad_code: draft.ffbad_code }) });
+      const r = await api('POST', '/clubs', { ...f, ffbad_code: draft.ffbad_code });
       setMe(r.id, r.player_id);
       location.hash = `#/club/${r.id}/reglages`;
     } catch (e) { if (e.club_id) { location.hash = `#/club/${e.club_id}`; toast(e.message); } else throw e; }

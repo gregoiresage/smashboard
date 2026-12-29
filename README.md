@@ -7,7 +7,7 @@ Leaderboard non officiel pour clubs de badminton. Node 22, base SQLite/Turso.
 - `npm start` : site sur http://localhost:3000, données dans `data/smashboard.db`
 - `npm test` : tests
 
-Règles de points et badges : `scoring.js`. Les points ne sont pas stockés : ils sont recalculés à chaque affichage, et chaque match garde les cotes de ses joueurs (`matches.cotes`), donc un changement de règle peut s'appliquer aux anciens matchs. Annuaire de secours des clubs : `clubs-api.js`.
+Règles de points et badges : `scoring.js`. Les points ne sont pas stockés : ils sont recalculés à chaque affichage, et chaque match garde les cotes de ses joueurs (`matches.cotes`), donc un changement de règle peut s'appliquer aux anciens matchs.
 
 ## Lecture de MyFFBaD
 
