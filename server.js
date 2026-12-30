@@ -29,6 +29,8 @@ CREATE INDEX IF NOT EXISTS reactions_club ON reactions(club_id);
 CREATE TABLE IF NOT EXISTS boosts(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), player_id INTEGER NOT NULL REFERENCES players(id), kind TEXT NOT NULL, armed_at INTEGER NOT NULL, match_id INTEGER REFERENCES matches(id));
 CREATE INDEX IF NOT EXISTS boosts_club ON boosts(club_id);
 CREATE UNIQUE INDEX IF NOT EXISTS boosts_armed ON boosts(player_id) WHERE match_id IS NULL;
+CREATE TABLE IF NOT EXISTS duels(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), from_id INTEGER NOT NULL REFERENCES players(id), to_id INTEGER NOT NULL REFERENCES players(id), pairs INTEGER NOT NULL, mate_id INTEGER REFERENCES players(id), to_mate_id INTEGER REFERENCES players(id), answer TEXT, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS duels_club ON duels(club_id);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, contact TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
 `;
 
@@ -257,13 +259,23 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const shapeMatch = (m) => ({
     id: m.id, disc: m.disc, a: [m.a1, m.a2].filter(Boolean), b: [m.b1, m.b2].filter(Boolean), sets: JSON.parse(m.sets),
     target: m.target, winner: m.winner, prob_a: rules.withBonus(m.prob_a, m.women), author: m.author, session: m.session, played_at: m.played_at,
-    cotes: m.cotes && JSON.parse(m.cotes), women: m.women,
+    cotes: m.cotes && JSON.parse(m.cotes), women: m.women, created_at: m.created_at,
   });
-  /** Matchs d'un club, comptés, dans l'ordre chronologique, avec les bonus joués. */
+  const allDuels = async (clubId) => (await all('SELECT * FROM duels WHERE club_id=? ORDER BY id', clubId)).map((d) => ({
+    id: d.id, from: d.from_id, to: d.to_id, pairs: !!d.pairs, mate: d.mate_id, toMate: d.to_mate_id, answer: d.answer, at: d.created_at, day: Date.parse(parisDay(d.created_at)),
+  }));
+  /** Défis en cours : ni relevés, ni expirés, entre deux joueurs toujours au club. Les refusés y sont, avec answer 'no'. */
+  async function openDuels(clubId, scored) {
+    const [duels, active] = await Promise.all([allDuels(clubId), all('SELECT id FROM players WHERE club_id=? AND active=1', clubId)]);
+    const met = new Set(scored.flatMap((m) => (m.duels || []).map((d) => d.id))), here = new Set(active.map((p) => p.id)), today = Date.parse(parisDay(Date.now()));
+    return duels.filter((d) => !met.has(d.id) && here.has(d.from) && here.has(d.to)).map(({ day, at, ...d }) => ({ ...d, until: day + rules.DUEL_DAYS * DAY })).filter((d) => d.until >= today);
+  }
+  /** Matchs d'un club, comptés, dans l'ordre chronologique, avec les bonus joués et les défis relevés. */
   async function loadMatches(clubId) {
-    const [rows, played] = await Promise.all([all('SELECT * FROM matches WHERE club_id=?', clubId), all('SELECT match_id,player_id,kind FROM boosts WHERE club_id=? AND match_id IS NOT NULL', clubId)]);
+    const [rows, duels, played] = await Promise.all([all('SELECT * FROM matches WHERE club_id=?', clubId), allDuels(clubId), all('SELECT match_id,player_id,kind FROM boosts WHERE club_id=? AND match_id IS NOT NULL', clubId)]);
     const byMatch = Map.groupBy(played, (b) => b.match_id);
-    return rules.scoreMatches(rows.map((m) => ({ ...shapeMatch(m), ...(byMatch.has(m.id) && { boosts: Object.fromEntries(byMatch.get(m.id).map((b) => [b.player_id, b.kind])) }) })));
+    const list = rows.map(shapeMatch), met = rules.metDuels(duels, list);
+    return rules.scoreMatches(list.map((m) => ({ ...m, ...(met.has(m.id) && { duels: met.get(m.id).map(({ id, from, to }) => ({ id, from, to })) }), ...(byMatch.has(m.id) && { boosts: Object.fromEntries(byMatch.get(m.id).map((b) => [b.player_id, b.kind])) }) })));
   }
   /** Bonus d'un joueur cette saison : réserve, et celui qu'il a activé. Un bonus activé qui n'est plus en réserve est ignoré. */
   const boostsOf = (playerId, scored, armed, dates) => {
@@ -273,6 +285,12 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     const on = armed.find((b) => b.player_id === playerId && b.armed_at >= season.from && stock.includes(b.kind));
     return { stock, armed: on ? { kind: on.kind, at: on.armed_at } : null };
   };
+  const findDuel = async ([clubId, id]) => (await openDuels(clubId, await loadMatches(clubId))).find((d) => d.id === Number(id)) || fail(404, 'Ce défi n’est plus en cours.');
+  async function duelMate(id, clubId, others) {
+    const p = (await getPlayer(id, clubId)) || fail(400, 'Partenaire introuvable.');
+    if (others.includes(p.id)) fail(400, 'Ce partenaire joue déjà dans ce défi.');
+    return p.id;
+  }
   const armedIn = (clubId) => all('SELECT player_id,kind,armed_at FROM boosts WHERE club_id=? AND match_id IS NULL', clubId);
   /** Consomme les bonus activés avant ce match, qui vient d'être enregistré. */
   async function playBoosts(club, matchId) {
@@ -310,7 +328,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     return hashPassword(pw);
   };
   const wipeClub = (id) => batch([
-    ...['reactions', 'boosts', 'matches', 'messages', 'sessions', 'players', 'roster', 'resets', 'support'].map((t) => [`DELETE FROM ${t} WHERE club_id=?`, id]),
+    ...['reactions', 'boosts', 'duels', 'matches', 'messages', 'sessions', 'players', 'roster', 'resets', 'support'].map((t) => [`DELETE FROM ${t} WHERE club_id=?`, id]),
     ['DELETE FROM clubs WHERE id=?', id],
   ]);
 
@@ -628,7 +646,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
           verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, licence: p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
           stats: rules.playerStats(p.id, shown), season: rules.playerStats(p.id, season).points, medals: medals.get(p.id) || [], boosts: p.active ? boostsOf(p.id, scored, armed, dates) : { stock: [], armed: null }, badges: rules.playerStats(p.id, scored).badges,
         })),
-        messages,
+        duels: await openDuels(club.id, scored), messages,
       };
     }],
 
@@ -713,6 +731,8 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         ["UPDATE matches SET author='Ancien joueur' WHERE club_id=? AND author=?", params[0], p.name],
         ['DELETE FROM reactions WHERE player_id=?', p.id],
         ['DELETE FROM boosts WHERE player_id=? AND match_id IS NULL', p.id],
+        ['UPDATE duels SET mate_id=NULL WHERE mate_id=?', p.id],
+        ['UPDATE duels SET to_mate_id=NULL WHERE to_mate_id=?', p.id],
       ]);
       return {};
     }],
@@ -731,7 +751,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const reacted = Map.groupBy(ids.length ? await all(`SELECT match_id,player_id,kind FROM reactions WHERE match_id IN (${ids.map(() => '?')}) ORDER BY rowid`, ...ids) : [], (r) => r.match_id);
       return {
         total: list.length, counts, more: rest.length > page.length,
-        matches: page.map(({ session: by, cotes, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token, off: seasonAt(dates, m.played_at).over, reactions: (reacted.get(m.id) || []).map((r) => [r.player_id, r.kind]) })),
+        matches: page.map(({ session: by, cotes, created_at, ...m }) => ({ ...m, canEdit: !!session.admin || by === session.token, off: seasonAt(dates, m.played_at).over, reactions: (reacted.get(m.id) || []).map((r) => [r.player_id, r.kind]) })),
       };
     }],
 
@@ -770,6 +790,40 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         ['DELETE FROM boosts WHERE player_id=? AND match_id IS NULL', me.id],
         ...(body.kind ? [['INSERT INTO boosts(club_id,player_id,kind,armed_at) VALUES(?,?,?,?)', club.id, me.id, body.kind, Date.now()]] : []),
       ]);
+      return {};
+    }],
+
+    // --- Défis --- entre deux joueurs ; à 2 contre 2, chacun amène son partenaire, connu ou non.
+    ['POST', /^\/api\/clubs\/(\d+)\/duels$/, 'member', async ({ params, body, session }) => {
+      const key = 'duel:' + session.token;
+      limit(key, 30); hit(key);
+      const me = (await getPlayer(body.me, params[0])) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
+      const to = (await getPlayer(body.to, params[0])) || fail(400, 'Joueur introuvable.');
+      if (to.id === me.id) fail(400, 'Vous ne pouvez pas vous défier vous-même.');
+      const pairs = !!body.pairs, mate = pairs && body.mate ? await duelMate(body.mate, params[0], [me.id, to.id]) : null;
+      const open = await openDuels(params[0], await loadMatches(params[0])), between = open.filter((d) => d.pairs === pairs && [d.from, d.to].includes(me.id) && [d.from, d.to].includes(to.id));
+      if (between.some((d) => d.answer !== 'no')) fail(400, 'Il y a déjà un défi en cours entre vous dans ce format.');
+      if (open.filter((d) => d.from === me.id && d.answer !== 'no').length >= rules.DUEL_MAX) fail(400, `Vous avez déjà ${rules.DUEL_MAX} défis en cours. Jouez-en un ou annulez-le.`);
+      await batch([
+        ...between.map((d) => ['DELETE FROM duels WHERE id=?', d.id]), // un refus précédent
+        ['INSERT INTO duels(club_id,from_id,to_id,pairs,mate_id,created_at) VALUES(?,?,?,?,?,?)', params[0], me.id, to.id, pairs ? 1 : 0, mate, Date.now()],
+      ]);
+      return {};
+    }],
+
+    ['POST', /^\/api\/clubs\/(\d+)\/duels\/(\d+)$/, 'member', async ({ params, body }) => {
+      const d = await findDuel(params);
+      if (Number(body.me) !== d.to) fail(403, 'Seule la personne défiée peut répondre.');
+      if (!['yes', 'no'].includes(body.answer)) fail(400, 'Réponse inconnue.');
+      const mate = body.answer === 'yes' && d.pairs && body.mate ? await duelMate(body.mate, params[0], [d.from, d.to, d.mate]) : null;
+      await run('UPDATE duels SET answer=?,to_mate_id=? WHERE id=?', body.answer, mate, d.id);
+      return {};
+    }],
+
+    ['DELETE', /^\/api\/clubs\/(\d+)\/duels\/(\d+)$/, 'member', async ({ params, body, session }) => {
+      const d = await findDuel(params);
+      if (Number(body.me) !== d.from && !session.admin) fail(403, 'Seule la personne qui a lancé le défi peut l’annuler.');
+      await run('DELETE FROM duels WHERE id=?', d.id);
       return {};
     }],
 

@@ -120,6 +120,23 @@ export function scoreMatches(matches) {
 /** Réactions possibles sur un match : [identifiant gardé en base, emoji, nom]. */
 export const REACTIONS = [['bravo', '👏', 'Bravo'], ['feu', '🔥', 'En feu'], ['sourire', '😊', 'Beau match'], ['rire', '😂', 'Mort de rire'], ['sueur', '😅', 'Eu chaud'], ['choc', '😱', 'Incroyable'], ['revanche', '😤', 'Revanche !'], ['caca', '💩', 'Match pourri']];
 
+export const DUEL_DAYS = 14; // durée d'un défi
+export const DUEL_MAX = 2; // défis lancés en même temps par un joueur
+/**
+ * Défis relevés : Map(match → [défis]). Rien n'est stocké, une correction de match est donc prise en compte.
+ * Un défi est relevé par le premier match déclaré après lui, au bon format, où les deux joueurs sont adversaires,
+ * et joué dans les délais. Les partenaires ne comptent pas. `day` : jour du défi, à minuit UTC comme played_at.
+ */
+export function metDuels(duels, matches) {
+  const met = new Map(), order = [...matches].sort((x, y) => x.created_at - y.created_at || x.id - y.id);
+  for (const d of duels) {
+    const m = order.find((x) => x.created_at >= d.at && x.a.length === (d.pairs ? 2 : 1) && midnight(x.played_at) >= d.day && midnight(x.played_at) <= d.day + DUEL_DAYS * 864e5
+      && ((x.a.includes(d.from) && x.b.includes(d.to)) || (x.a.includes(d.to) && x.b.includes(d.from))));
+    if (m) met.set(m.id, [...(met.get(m.id) || []), d]);
+  }
+  return met;
+}
+
 export const TIERS = ['Bronze', 'Argent', 'Or', 'Diamant'];
 export const BADGES = [
   ['debut', 'Premier volant', 'Jouer son premier match'],
@@ -130,6 +147,8 @@ export const BADGES = [
   ['tour', 'Tour du club', 'Affronter # adversaires différents', [5, 10, 20, 30]],
   ['chasseur', 'Chasseur de têtes', 'Battre # adversaires différents', [5, 10, 20, 30]],
   ['geant', 'Tueur de géants', 'Gagner # fois avec 30 % de chances ou moins', [1, 5, 10, 25]],
+  ['defi', 'Relève le gant', 'Jouer # défis', [1, 5, 15, 30]],
+  ['duel', 'Fine lame', 'Gagner # défis', [1, 5, 10, 20]],
   ['serieS', 'As du simple', 'Gagner # simples de suite', [3, 5, 8, 12]],
   ['serieD', 'As du double', 'Gagner # doubles de suite', [3, 5, 8, 12]],
   ['serieM', 'As du mixte', 'Gagner # mixtes de suite', [3, 5, 8, 12]],
@@ -170,13 +189,14 @@ export function playerStats(playerId, scored) {
   const got = new Set(), discs = new Set(), partners = new Map(), faced = new Set(), beaten = new Set();
   const losses = new Map(), days = new Map(), weeks = new Set(), wonWeeks = new Set();
   const run = { S: 0, D: 0, M: 0 }, best = { ...run };
-  let lost = 0, giants = 0;
+  let lost = 0, giants = 0, duels = 0, duelsWon = 0;
   for (const m of scored) {
     const side = m.a.includes(playerId) ? 'A' : m.b.includes(playerId) ? 'B' : null;
     if (!side) continue;
     const won = m.winner === side, [mine, others] = side === 'A' ? [m.a, m.b] : [m.b, m.a];
     const mate = mine.find((id) => id !== playerId), cap = FORMATS[m.target] ?? FORMATS[15];
     s.played++;
+    if (m.duels?.some((d) => d.from === playerId || d.to === playerId)) { duels++; if (won) duelsWon++; }
     s.points += pointsOf(m, playerId);
     got.add('debut');
     if (lost >= 5) got.add('coeur');
@@ -229,7 +249,7 @@ export function playerStats(playerId, scored) {
   const clubWeeks = weeks.size ? [...new Set(scored.map((m) => weekOf(m.played_at)))].sort((x, y) => x - y) : [];
   const count = {
     marathon: s.played, fidele: longestRun(weeks, clubWeeks), machine: longestRun(wonWeeks, clubWeeks),
-    papillon: partners.size, tour: faced.size, chasseur: beaten.size, geant: giants, serieS: best.S, serieD: best.D, serieM: best.M,
+    papillon: partners.size, tour: faced.size, chasseur: beaten.size, geant: giants, defi: duels, duel: duelsWon, serieS: best.S, serieD: best.D, serieM: best.M,
   };
   for (const { id, tiers } of BADGES) {
     if (!tiers) { if (got.has(id)) s.badges.push({ id, level: 1 }); } else if (count[id]) s.badges.push({ id, n: count[id], level: tiers.filter((t) => count[id] >= t).length });

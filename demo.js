@@ -31,4 +31,6 @@ for (const [ago, disc, a, b, sets] of M) {
 for (const [player, kind, match] of [[5, 'feu', 15], [1, 'quitte', 13], [5, 'filet', 13]]) await exec('INSERT INTO boosts(club_id,player_id,kind,armed_at,match_id) VALUES(1,?,?,?,?)', player, kind, now - 9 * 864e5, match);
 // Un bonus activé il y a une heure, pour montrer son effet au prochain match.
 await exec("INSERT INTO boosts(club_id,player_id,kind,armed_at) VALUES(1,5,'quitte',?)", now - 36e5);
+// Défis : un reçu à 2 contre 2, un entre deux autres joueurs, un relevé par le dernier match.
+for (const [from, to, pairs, mate, ago] of [[5, 1, 1, 8, 2], [4, 6, 0, null, 5], [2, 5, 0, null, 3]]) await exec('INSERT INTO duels(club_id,from_id,to_id,pairs,mate_id,created_at) VALUES(1,?,?,?,?,?)', from, to, pairs, mate, now - ago * 864e5);
 server.listen(3210, () => console.log(`Démo : http://localhost:3210/#/rejoindre/${DEMO_CODE}`));

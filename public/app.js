@@ -1,4 +1,4 @@
-import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames, BOOSTS, BOOST_LOCK, BOOST_MAX, BOOST_STOCK, pointsOf } from '/scoring.js';
+import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames, BOOSTS, BOOST_LOCK, BOOST_MAX, BOOST_STOCK, pointsOf, DUEL_DAYS, DUEL_MAX } from '/scoring.js';
 import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon, infoIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 import { statsPage, bindStats } from '/stats.js';
@@ -252,16 +252,64 @@ function boostCard(p, mine, admin) {
 /** Effet des bonus joués dans un match, une ligne par joueur. */
 const boostLines = (m, byId) => Object.entries(m.extra || {}).map(([id, extra]) => { const b = boost(m.boosts[id]), pts = pointsOf(m, Number(id)); return `<span class="played">${b.icon} ${b.name} de ${esc(byId.get(Number(id)).name)} : ${extra ? `+${pts} au lieu de +${pts - extra}` : 'sans effet cette fois'}</span>`; }).join('');
 
-function board({ c, me, body, reload }) {
+const mateOptions = (c, not) => `<option value="">À trouver</option>${c.players.filter((p) => p.active && !not.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}`;
+/** Liste de défis en cours, les miens d'abord. Un défi refusé ne reste visible que pour son auteur. */
+function duelList(ctx, wanted = () => true) {
+  const { c, me, byId } = ctx, my = (d) => !!me && (d.from === me.id || d.to === me.id), today = Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' }));
+  const list = c.duels.filter((d) => wanted(d) && (d.answer !== 'no' || d.from === me?.id)).sort((x, y) => my(y) - my(x) || x.until - y.until);
+  const side = (d, id, mate) => `<a href="#/club/${c.id}/joueur/${id}">${esc(byId.get(id).name)}</a>${d.pairs ? ` et ${mate ? esc(byId.get(mate).name) : '?'}`.replace(' et ?', '\u00a0et\u00a0?') : ''}`;
+  const item = (d) => {
+    const days = Math.round((d.until - today) / 864e5), left = days > 1 ? `encore ${days} jours` : days ? 'jusqu’à demain' : 'dernier jour';
+    const state = d.answer === 'yes' ? ', <strong>défi accepté</strong>' : d.answer === 'no' ? `, <strong>${esc(byId.get(d.to).name)} a répondu « pas cette fois »</strong>` : '';
+    const text = `⚔️ ${byId.get(d.from).name} défie ${byId.get(d.to).name} en ${d.pairs ? '2 contre 2' : '1 contre 1'} ! À jouer d’ici au ${seasonDay(d.until)} : ${location.origin}/#/club/${c.id}`;
+    const buttons = [
+      ...(d.to === me?.id && !d.answer ? [`<button type="button" class="primary" data-duel="${d.id}" data-do="yes">Je relève !</button>`, `<button type="button" data-duel="${d.id}" data-do="no">Pas cette fois</button>`] : []),
+      ...((d.from === me?.id && d.answer !== 'no') || (d.to === me?.id && d.answer === 'yes') ? [`<a class="btn" href="#/club/${c.id}/match/defi${d.id}">Déclarer le match</a>`] : []),
+      ...(d.from === me?.id && !d.answer ? [`<a class="btn" href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener noreferrer" aria-label="Envoyer le défi sur WhatsApp">WhatsApp</a>`] : []),
+      ...(d.from === me?.id || c.admin ? [`<button type="button" data-duel="${d.id}" data-do="cancel">${d.answer === 'no' ? 'Effacer' : 'Annuler'}</button>`] : []),
+    ];
+    return `<li class="duel ${my(d) ? 'mine' : ''}"><span class="faces">${mascot(d.from)}${mascot(d.to)}</span><div class="stack"><p><strong>${side(d, d.from, d.mate)}</strong> ${d.pairs ? 'défient' : 'défie'} <strong>${side(d, d.to, d.toMate)}</strong><br><span class="small soft">${d.pairs ? '2 contre 2' : '1 contre 1'}, ${left}${state}</span></p>
+      ${d.to === me?.id && !d.answer && d.pairs ? `<label class="small">Mon partenaire<select data-mate="${d.id}">${mateOptions(c, [d.from, d.to, d.mate])}</select></label>` : ''}${buttons.length ? `<div class="row">${buttons.join('')}</div>` : ''}</div></li>`;
+  };
+  const first = Math.max(3, list.filter(my).length), more = list.slice(first);
+  return list.length ? `<ul class="list">${list.slice(0, first).map(item).join('')}</ul>${more.length ? `<details><summary>${more.length > 1 ? `${more.length} autres défis` : 'Un autre défi'}</summary><ul class="list">${more.map(item).join('')}</ul></details>` : ''}` : '';
+}
+function bindDuels({ c, me, reload }) {
+  onClick('[data-duel]', async (b) => {
+    const { duel, do: act } = b.dataset;
+    if (act === 'cancel') { await api('DELETE', `/clubs/${c.id}/duels/${duel}`, { me: me?.id }); toast('Défi retiré.'); }
+    else { await api('POST', `/clubs/${c.id}/duels/${duel}`, { me: me.id, answer: act, mate: $(`[data-mate="${duel}"]`)?.value }); toast(act === 'yes' ? 'Défi accepté. Rendez-vous sur le court !' : 'Réponse envoyée.'); }
+    await reload();
+  });
+}
+/** Défis sur la fiche d'un joueur : ceux en cours, et de quoi le défier. */
+function duelCard(ctx, p) {
+  const { c, me } = ctx, mine = p === me, list = duelList(ctx, (d) => d.from === p.id || d.to === p.id);
+  const form = !me || mine ? '' : `<form id="defy" class="stack"><div class="seg sizes" role="group" aria-label="Nombre de joueurs">${[['', 'S', '1 contre 1'], ['2', 'D', '2 contre 2']].map(([k, d, l]) => `<button type="button" data-pairs="${k}" aria-pressed="${!k}">${discIcon(d)}<span>${l}</span></button>`).join('')}</div>
+    <label id="mate" hidden>Mon partenaire<select name="mate">${mateOptions(c, [me.id, p.id])}</select><small>${esc(p.name)} choisira le sien.</small></label><p class="error" role="alert"></p><div class="row"><button class="primary">Lancer le défi</button></div></form>`;
+  if (!list && !form && !mine) return '';
+  return `<section class="card stack duels" id="duels"><h2>⚔️ ${form ? `Défier ${esc(p.name)}` : 'Défis'}</h2>${list || (mine ? `<p class="soft">Aucun défi en cours. Pour en lancer un, ouvrez la fiche d’un <a href="#/club/${c.id}/joueurs">joueur</a>.</p>` : '')}${form}</section>`;
+}
+function bindDefy({ c, me, reload }, p) {
+  if (!$('#defy')) return;
+  let pairs = false;
+  $$('[data-pairs]').forEach((b) => b.addEventListener('click', () => { pairs = !!b.dataset.pairs; $$('[data-pairs]').forEach((x) => x.setAttribute('aria-pressed', x === b)); $('#mate').hidden = !pairs; }));
+  onSubmit($('#defy'), async (f) => { await api('POST', `/clubs/${c.id}/duels`, { me: me.id, to: p.id, pairs, mate: f.mate }); toast(`${p.name} est au défi ! Vous avez ${DUEL_DAYS} jours.`); await reload(); });
+}
+const duelLine = (m, byId) => (m.duels || []).map((d) => `<span class="played">⚔️ Défi relevé : ${esc(byId.get(d.from).name)} contre ${esc(byId.get(d.to).name)}</span>`).join('');
+
+function board({ c, me, byId, body, reload }) {
+  const duels = duelList({ c, me, byId });
   const ranked = c.players.filter((p) => p.active && p.stats.played).sort((a, b) => b.stats.points - a.stats.points || b.stats.won / b.stats.played - a.stats.won / a.stats.played);
   ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
   const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}${armedIcon(p)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
-  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Vous avez ${me.boosts.stock.length} bonus à jouer` : 'Vous avez un bonus à jouer'}</strong><br><span class="small">Activez-le avant votre prochain match.</span></span></a>` : ''}${filters(c)}
+  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Vous avez ${me.boosts.stock.length} bonus à jouer` : 'Vous avez un bonus à jouer'}</strong><br><span class="small">Activez-le avant votre prochain match.</span></span></a>` : ''}${duels ? `<section class="card stack duels"><h2>⚔️ Défis en cours</h2>${duels}</section>` : ''}${filters(c)}
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}<button type="button" id="share" aria-label="Partager le podium" title="Partager le podium">${shareIcon}</button></div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong>${armedIcon(p)} ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}`;
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
+  bindDuels({ c, me, reload });
   onClick('#share', async () => {
     const subtitle = `${periodName(c)}, ${view.disc ? DISC[view.disc].toLowerCase() : 'toutes disciplines'}`;
     const image = await podiumImage({ club: c.name, subtitle, site: location.host, places: ranked.slice(0, 3).map((p) => ({ id: p.id, name: p.name, points: p.stats.points, rank: p.rank, label: nth(p) })) });
@@ -293,7 +341,7 @@ const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
 const mixedSides = (m, byId) => matchKind(...[m.a, m.b].map((ids) => ids.map((i) => byId.get(i)?.gender))).women !== 0;
 function matchList(ms, c, byId, me) {
   const line = (m, side) => { const win = m.winner === side, ids = side === 'A' ? m.a : m.b, k = side === 'A' ? 0 : 1; return `<span class="faces">${ids.map((i) => mascot(i)).join('')}</span><span class="${win ? 'win' : 'lost'}">${names(ids, byId)}</span><span class="score">${m.sets.map((s) => `<span class="${s[k] > s[1 - k] ? 'win' : 'lost'}">${s[k]}</span>`).join(' ')}</span><span class="gain ${win ? 'win' : ''}" title="Points gagnés">+${ids.length === 1 ? pointsOf(m, ids[0]) : m['pts' + side]}</span>`; };
-  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${mixedSides(m, byId) ? `<span class="inter">${discIcon(m.disc === 'S' ? 'M' : 'I')}${DISC[m.disc]} intergenre</span> ` : DISC[m.disc] + ', '}déclaré par ${esc(c.shortOf(m.author))}${m.halved ? ', points divisés par deux' : ''}${m.off ? ', <strong>hors saison</strong>' : ''}${boostLines(m, byId)}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
+  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${mixedSides(m, byId) ? `<span class="inter">${discIcon(m.disc === 'S' ? 'M' : 'I')}${DISC[m.disc]} intergenre</span> ` : DISC[m.disc] + ', '}déclaré par ${esc(c.shortOf(m.author))}${m.halved ? ', points divisés par deux' : ''}${m.off ? ', <strong>hors saison</strong>' : ''}${duelLine(m, byId)}${boostLines(m, byId)}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
 }
 /**
  * Liste de matchs par jour, avec « Voir plus ». Remplit `box` et renvoie la première réponse du serveur.
@@ -362,6 +410,7 @@ function player({ c, me, byId, body, reload }, pid) {
       <ul class="list">${[[starIcon, 'Points', 'Sur la période choisie dans le classement.'], [cupIcon, 'Victoires', 'Matchs gagnés sur matchs joués, sur la même période.'], [discIcon('S') + discIcon('D') + discIcon('M'), 'Cotes en simple, double et mixte', Math.max(p.at_s, p.at_d, p.at_m) ? `${p.verified ? 'Vérifiées' : 'Déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Lues au premier match.']].map(([icon, name, text]) => `<li><span class="icons">${icon}</span><strong>${name}</strong><br><span class="small">${text}</span></li>`).join('')}</ul>
       ${p.linked ? `<a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : ''}
       <button type="button" class="primary" autofocus>Fermer</button></div></dialog>
+    ${p.active ? duelCard({ c, me, byId }, p) : ''}
     ${p.active && !c.season.over ? boostCard(p, p === me, c.admin) : ''}
     ${p.medals.length ? `<section class="stack"><h2>${p.medals.length > 1 ? 'Médailles' : 'Médaille'} de saison</h2><ul class="badges">${p.medals.map((m) => `<li class="got">${podiumIcon(m.place)}<span><strong>${PODIUM[m.place]}</strong><span class="small">Saison ${m.season}, ${m.points.toLocaleString('fr-FR')} points</span></span></li>`).join('')}</ul></section>` : ''}
     <section class="stack"><h2>Badges : ${won(p.badges).length} sur ${BADGES.length}</h2>${badgeList(p.badges)}</section>
@@ -370,6 +419,8 @@ function player({ c, me, byId, body, reload }, pid) {
     ${p.active && c.admin ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
     <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
   if ($('#find')) bindFinder(c, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); }, { link: true });
+  bindDuels({ c, me, reload });
+  bindDefy({ c, me, reload }, p);
   const feed = $('#feed', body);
   matchFeed({ c, me, byId }, feed, { period: 'all', player: p.id }).then(({ total }) => { if (!total) feed.innerHTML = '<p class="soft">Aucun match pour l’instant.</p>'; }).catch((e) => { feed.innerHTML = `<p class="error">${esc(e.message)}</p>`; });
   if ($('#edit')) onSubmit($('#edit'), async (f) => { await api('PATCH', `/clubs/${c.id}/players/${p.id}`, f); toast('Cotes enregistrées. Elles comptent pour les prochains matchs.'); await reload(); });
@@ -389,9 +440,10 @@ function player({ c, me, byId, body, reload }, pid) {
 const oneMatch = async (clubId, id) => (await api('GET', `/clubs/${clubId}/matches?id=${id}`)).matches[0];
 async function matchForm({ c, me, byId, body }, mid) {
   const found = /^\d+$/.test(mid) ? await oneMatch(c.id, mid) : null, old = found?.canEdit ? found : null;
-  if (mid && !old) { body.innerHTML = '<p>Ce match n’est pas modifiable depuis cet appareil.</p>'; return; }
+  const duel = !old && c.duels.find((d) => 'defi' + d.id === mid); // match d'un défi : les joueurs connus sont déjà choisis
+  if (mid && !old && !duel) { body.innerHTML = `<p>${mid.startsWith('defi') ? 'Ce défi n’est plus en cours.' : 'Ce match n’est pas modifiable depuis cet appareil.'}</p>`; return; }
   if (!me && !old) { body.innerHTML = `<p>Choisissez d’abord <a href="#/club/${c.id}/moi">votre nom</a>.</p>`; return; }
-  let pairs = old?.a.length === 2, disc = old?.disc || 'S', women = 0, ready = true; // `ready` : assez de joueurs choisis pour connaître la discipline
+  let pairs = old ? old.a.length === 2 : !!duel?.pairs, disc = old?.disc || 'S', women = 0, ready = true; // `ready` : assez de joueurs choisis pour connaître la discipline
   const detect = () => {
     const [a, b] = ['a', 'b'].map((s) => ids(s).map((i) => byId.get(i).gender));
     const size = pairs ? 2 : 1, full = a.length === size && b.length === size;
@@ -399,7 +451,7 @@ async function matchForm({ c, me, byId, body }, mid) {
     ({ disc, women } = full ? matchKind(a, b) : { disc: pairs ? 'D' : 'S', women: 0 });
     $('#kind').innerHTML = ready ? `${discIcon(disc)}<strong>${DISC[disc]}</strong>${women ? `<span class="small">Bonus féminin à ${women > 0 ? 'gauche' : 'droite'} : ${Math.abs(women) * WOMAN_BONUS} points de cote en moins dans le calcul.</span>` : ''}` : '<span class="small">Double ou mixte ? Choisissez les quatre joueurs, le site trouve tout seul.</span>';
   };
-  const sel = { a1: old?.a[0] ?? me.id, a2: old?.a[1], b1: old?.b[0], b2: old?.b[1] };
+  const sel = duel ? { a1: duel.from, a2: duel.mate, b1: duel.to, b2: duel.toMate } : { a1: old?.a[0] ?? me.id, a2: old?.a[1], b1: old?.b[0], b2: old?.b[1] };
   const options = (v) => `<option value="">Choisir</option>` + c.players.filter((p) => p.active || p.id === v).map((p) => `<option value="${p.id}" ${p.id === v ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const pick = (k) => `<div><select name="${k}" required aria-label="${k[0] === 'a' ? 'Camp de gauche' : 'Camp de droite'}, joueur ${k[1]}">${options(sel[k])}</select><span class="rate" data-rate="${k}"></span></div>`;
   body.innerHTML = `<form class="card stack"><h2>${old ? 'Corriger le match' : 'Déclarer un match'}</h2>
@@ -521,7 +573,7 @@ async function celebrate(before, matchId, meId) {
   const d = document.createElement('dialog');
   d.setAttribute('aria-labelledby', 'fin');
   d.innerHTML = `<div class="stack"><h2 id="fin" tabindex="-1" autofocus>${title}</h2><div class="faces">${winners.map((i) => mascot(i, { crown: true })).join('')}</div>
-    <p class="gain">${names(winners, byId)} : +${winners.length === 1 ? pointsOf(m, winners[0]) : m['pts' + side]}</p><p>${line}</p>${m.extra ? `<p class="small">${boostLines(m, byId)}</p>` : ''}
+    <p class="gain">${names(winners, byId)} : +${winners.length === 1 ? pointsOf(m, winners[0]) : m['pts' + side]}</p><p>${line}</p>${m.duels ? `<p class="small">${duelLine(m, byId)}</p>` : ''}${m.extra ? `<p class="small">${boostLines(m, byId)}</p>` : ''}
     ${gained.length ? `<p><strong>${gained.length > 1 ? 'Bonus gagnés' : 'Bonus gagné'}</strong></p><ul class="list boosts">${gained.join('')}</ul>` : ''}
     ${fresh.length ? `<p><strong>${fresh.length > 1 ? 'Nouveaux badges' : 'Nouveau badge'}</strong></p><ul class="badges">${fresh.map((b) => `<li class="got">${badgeIcon(b.id, b.tiers ? b.level : 0)}<span><strong>${b.name}${b.tiers ? `, ${TIERS[b.level - 1].toLowerCase()}` : ''}</strong><span class="small">${esc(b.who)}</span></span></li>`).join('')}</ul>` : ''}
     <button class="primary">Au suivant !</button></div>`;
@@ -599,7 +651,7 @@ function infos() {
     <section class="card stack"><h2>Hébergement</h2><p>Site : Render Services, Inc., 525 Brannan Street, Suite 300, San Francisco, CA 94107, États-Unis. Téléphone : +1 415-319-8186.</p><p>Base de données : <a href="https://turso.tech" target="_blank" rel="noopener">Turso</a>, qui fait partie de Supabase.</p></section>
     <section class="card stack"><h2>Données enregistrées</h2><ul>
       <li>Joueurs : nom, tableau (femme ou homme), cotes et, si le joueur est relié à MyFFBaD, numéro de licence.</li>
-      <li>Matchs : joueurs, score, date, nom de la personne qui a déclaré le match, réactions des joueurs et bonus activés.</li>
+      <li>Matchs : joueurs, score, date, nom de la personne qui a déclaré le match, réactions des joueurs, bonus activés et défis.</li>
       <li>Messages au créateur et demandes de mot de passe perdu : nom, e-mail ou téléphone, et texte.</li></ul>
       <p>Si le créateur a indiqué le code FFBaD du club, le site garde aussi la liste de ses joueurs publiée sur MyFFBaD (nom, sexe, licence, classement, catégorie d’âge), pour pouvoir les ajouter. Elle est visible par toute personne qui a le code du club, sans les licences. La catégorie d’âge sert à signaler les mineurs et à empêcher leur ajout. Cette liste est effacée si le club est supprimé.</p>
       <p>Les noms, sexes, licences et cotes peuvent être lus sur les pages publiques de <a href="https://www.myffbad.fr" target="_blank" rel="noopener">MyFFBaD</a> : à la création du club, quand le créateur resynchronise la liste, quand on ajoute un joueur, puis quand il joue un match. Le site ne reprend ni les e-mails, ni les téléphones, ni les photos.</p>
@@ -633,6 +685,9 @@ function points() {
       <p>Le bonus est joué au premier match déclaré au moins ${BOOST_LOCK / 6e4} minutes après son activation, et il est consommé même en cas de défaite. Pendant ces ${BOOST_LOCK / 6e4} minutes, on peut l’annuler. Tout le club voit les bonus activés.</p>
       <p>Il ne change que vos points, pas ceux de votre partenaire ni de l’adversaire. Un match rapporte ${BOOST_MAX} points au maximum, bonus compris. On garde ${BOOST_STOCK} bonus en réserve au plus : quand elle est pleine, on n’en gagne pas d’autre. La réserve est remise à zéro à chaque saison.</p>
       <p>Un match compté à moitié (voir « Toujours les mêmes ? ») ne consomme pas de bonus. Il ne compte pas non plus comme exploit ni comme défaite pour en gagner un.</p></section>
+    <section class="card stack" id="regles-defis"><h2>Les défis</h2><p>Ouvrez la fiche d’un joueur et défiez-le, à 1 contre 1 ou à 2 contre 2. Le défi s’affiche sur le classement, et vous avez ${DUEL_DAYS} jours pour le jouer. S’il n’est pas joué, il disparaît sans pénalité.</p>
+      <p>À 2 contre 2, chacun amène son partenaire. Il est relevé par le premier match déclaré ensuite où les deux joueurs du défi sont <strong>dans des camps opposés</strong>, quels que soient les partenaires.</p>
+      <p>Un défi ne rapporte pas de points en plus, mais il fait avancer deux badges : « Relève le gant » et « Fine lame ». Seuls les deux joueurs du défi les gagnent, pas leurs partenaires. Chacun peut avoir lancé ${DUEL_MAX} défis en même temps.</p></section>
     <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même.</p><p>La saison va du 1er septembre au 30 juin, sauf si le créateur du club a choisi d’autres dates. Les matchs joués entre deux saisons rapportent aussi des points et des badges, mais ils ne comptent ni dans le classement « Saison » ni pour les titres.</p><p>Votre titre, lui, suit tous vos points de la saison, simple, double et mixte réunis. Il repart de zéro à chaque nouvelle saison. Pour devenir une légende, il faut jouer souvent toute la saison, et réussir quelques exploits.</p>
       <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min.toLocaleString('fr-FR')} points</td></tr>`).join('')}</tbody></table></section>
     <section class="stack"><h2>Les médailles de saison</h2><p>Quand une saison se termine, les trois premiers du classement « Saison », toutes disciplines réunies, gagnent une médaille à garder sur leur fiche. À égalité de points, la médaille est la même. Il faut au moins trois joueurs classés.</p>

@@ -124,7 +124,7 @@ test('bonus : activation et match', async (t) => {
   await member('POST', '/join', { code: (await owner('GET', at)).code });
   const add = async (name) => Number((await db.execute({ sql: "INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,'F',1000,1000,1000,1,1)", args: [id, name] })).lastInsertRowid);
   const [ana, bea, cam] = [await add('Ana A'), await add('Bea B'), await add('Cam C')];
-  const day = (ago = 0) => new Date(Date.now() - ago * 864e5).toISOString().slice(0, 10);
+  const day = (ago = 0) => new Date(Date.now() - ago * 864e5).toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
   const play = async (b, sets = [[15, 3], [15, 3]], played_at = day()) => (await member('POST', at + '/matches', { me: ana, a: [ana], b: [b], sets, played_at })).id;
   const boosts = async (who = ana) => (await member('GET', at)).players.find((p) => p.id === who).boosts;
   const points = async (mid) => { const m = (await member('GET', `${at}/matches?period=all&id=${mid}`)).matches[0]; return [r.pointsOf(m, ana), m.boosts?.[ana]]; };
@@ -142,7 +142,7 @@ test('bonus : activation et match', async (t) => {
   assert.deepEqual([await arm(''), (await boosts()).armed, await arm('filet')], [200, null, 200], 'annulé puis réactivé');
   await age(11);
   assert.equal(await arm(''), 403, 'verrouillé');
-  const past = await play(await add('Eva E'), loses, day(1));
+  const past = await play(await add('Eva E'), loses, day(2));
   assert.deepEqual(await points(past), [5, undefined], 'match joué avant l’activation');
   const dee = await add('Dee D'), used = await play(dee, loses);
   assert.deepEqual([await points(used), (await boosts()).armed], [[30, 'filet'], null]);
@@ -173,6 +173,76 @@ test('bonus : activation et match', async (t) => {
   assert.equal((await owner('DELETE', at, { password: 'motdepasse-test' })).status, 200, 'club supprimé avec ses bonus');
   assert.equal((await db.execute('SELECT * FROM boosts')).rows.length, 0);
   assert.equal(first.length, 3);
+});
+
+test('défis : quel match les relève', () => {
+  const day = Date.parse('2026-12-07'), D = 864e5;
+  const duel = { id: 1, from: 1, to: 2, pairs: false, at: 1000, day };
+  const g = (id, a, b, { at = 2000, played = 0, winner = 'A' } = {}) => ({ id, disc: 'S', a, b, sets: [[15, 3], [15, 3]], winner, prob_a: 0.5, created_at: at, played_at: day + played * D });
+  const met = (d, ...ms) => [...r.metDuels([d], ms)].map(([id]) => id);
+  assert.deepEqual([met(duel, g(1, [1], [2])), met(duel, g(1, [2], [1]))], [[1], [1]], 'dans les deux sens');
+  assert.deepEqual([met(duel, g(1, [1], [3])), met(duel, g(1, [1, 3], [2, 4])), met(duel, g(1, [1], [2], { at: 999 }))], [[], [], []], 'autre adversaire, autre format, déclaré avant');
+  assert.deepEqual([met(duel, g(1, [1], [2], { played: -1 })), met(duel, g(1, [1], [2], { played: 14 })), met(duel, g(1, [1], [2], { played: 15 }))], [[], [1], []], 'délai');
+  const two = { ...duel, pairs: true };
+  assert.deepEqual([met(two, g(1, [1, 3], [4, 2])), met(two, g(1, [1, 2], [3, 4])), met(two, g(1, [1], [2]))], [[1], [], []], 'adversaires, pas partenaires');
+  assert.deepEqual(met(duel, g(2, [1], [2], { at: 3000 }), g(1, [1], [2])), [1], 'le premier déclaré');
+  const badges = (id, winner) => r.playerStats(id, r.scoreMatches([{ ...g(1, [1, 3], [2, 4], { winner }), duels: [two] }])).badges.filter((b) => ['defi', 'duel'].includes(b.id)).map((b) => b.id);
+  assert.deepEqual([badges(1, 'A'), badges(2, 'A'), badges(3, 'A')], [['defi', 'duel'], ['defi'], []], 'pas les partenaires');
+});
+
+test('défis : lancer, répondre, jouer', async (t) => {
+  const ffbad = { searchClubs: async (q) => [{ ffbad_id: '9', ffbad_code: q, name: 'Club ' + q, city: 'BREST', postcode: '29200' }], clubPlayers: async () => [] };
+  const { server, db } = await createApp({ url: ':memory:', ffbad });
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => server.close());
+  const device = () => { let jar = ''; return async (method, path, body) => {
+    const res = await fetch(`http://localhost:${server.address().port}/api${path}`, { method, headers: { 'Content-Type': 'application/json', Cookie: jar }, body: body && JSON.stringify(body) });
+    jar = res.headers.get('set-cookie')?.split(';')[0] ?? jar;
+    return { status: res.status, ...(await res.json()) };
+  }; };
+  const owner = device(), member = device();
+  const { id } = await owner('POST', '/clubs', { ffbad_code: 'AAA29', password: 'motdepasse-test' }), at = `/clubs/${id}`;
+  await member('POST', '/join', { code: (await owner('GET', at)).code });
+  const [ana, bea, cam, dee, eva] = await Promise.all(['Ana A', 'Bea B', 'Cam C', 'Dee D', 'Eva E'].map(async (name) => Number((await db.execute({ sql: "INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,'F',1000,1000,1000,1,1)", args: [id, name] })).lastInsertRowid)));
+  const defy = async (me, to, more = {}, who = member) => (await who('POST', at + '/duels', { me, to, ...more })).status;
+  const open = async () => (await member('GET', at)).duels;
+  const play = async (a, b) => (await member('POST', at + '/matches', { me: a[0], a, b, sets: [[15, 3], [15, 3]], played_at: new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' }) })).id;
+  const answer = async (d, me, a, mate) => (await member('POST', `${at}/duels/${d}`, { me, answer: a, mate })).status;
+
+  assert.deepEqual([await defy(ana, bea, {}, device()), await defy(ana, ana), await defy(ana, 999), await defy(ana, bea, { pairs: true, mate: bea })], [401, 400, 400, 400]);
+  assert.deepEqual([await defy(ana, bea), await defy(ana, bea), await defy(bea, ana), await defy(ana, bea, { pairs: true, mate: cam }), await defy(ana, dee)], [200, 400, 400, 200, 400], 'un par format entre deux joueurs, deux au plus');
+  const [single, pair] = await open();
+  assert.deepEqual([single.pairs, pair.pairs, pair.mate, pair.toMate, pair.answer], [false, true, cam, null, null]);
+  assert.deepEqual([await answer(pair.id, ana, 'yes'), await answer(pair.id, bea, 'peut-être'), await answer(pair.id, bea, 'yes', cam), await answer(pair.id, bea, 'yes', dee)], [403, 400, 400, 200]);
+  assert.deepEqual((await open()).map((d) => [d.answer, d.toMate]), [[null, null], ['yes', dee]]);
+
+  // d'autres partenaires que prévu
+  const mid = await play([ana, eva], [dee, bea]);
+  assert.deepEqual((await open()).map((d) => d.id), [single.id]);
+  const seen = (await member('GET', `${at}/matches?period=all&id=${mid}`)).matches[0];
+  assert.deepEqual([seen.duels, 'created_at' in seen], [[{ id: pair.id, from: ana, to: bea }], false]);
+  const badge = async (who, b) => (await member('GET', at)).players.find((p) => p.id === who).badges.find((x) => x.id === b)?.n;
+  assert.deepEqual([await badge(ana, 'duel'), await badge(bea, 'defi'), await badge(bea, 'duel'), await badge(eva, 'defi')], [1, 1, undefined, undefined]);
+  assert.equal((await member('DELETE', `${at}/matches/${mid}`)).status, 200);
+  assert.equal((await open()).length, 2, 'match supprimé : le défi est de nouveau en cours');
+
+  // refus, puis annulation
+  assert.equal(await answer(single.id, bea, 'no'), 200);
+  assert.equal(await defy(ana, bea), 200, 'un refus n’empêche pas de redemander');
+  const again = (await open()).find((d) => !d.pairs);
+  assert.deepEqual([(await open()).length, again.answer], [2, null]);
+  assert.deepEqual([(await member('DELETE', `${at}/duels/${again.id}`, { me: bea })).status, (await member('DELETE', `${at}/duels/${again.id}`, { me: ana })).status, (await owner('DELETE', `${at}/duels/${pair.id}`, {})).status, (await open()).length], [403, 200, 200, 0]);
+
+  // expiration, départ d'un joueur, suppression du club
+  assert.deepEqual([await defy(ana, bea), await defy(cam, dee, { pairs: true, mate: eva })], [200, 200]);
+  await db.execute(`UPDATE duels SET created_at=created_at-${15 * 864e5} WHERE from_id=${ana}`);
+  assert.deepEqual((await open()).map((d) => d.from), [cam]);
+  await owner('DELETE', `${at}/players/${eva}`);
+  assert.equal((await open())[0].mate, null);
+  await owner('DELETE', `${at}/players/${dee}`);
+  assert.equal((await open()).length, 0);
+  assert.equal((await owner('DELETE', at, { password: 'motdepasse-test' })).status, 200);
+  assert.equal((await db.execute('SELECT * FROM duels')).rows.length, 0);
 });
 
 test('statistiques du club', () => {
@@ -594,7 +664,7 @@ test('badges', () => {
   const lift = (d) => [play({ disc: 'D', a: [4, 1], b: [2, 3], cotes: { s: [1, 1, 1, 1], d: d, m: [1, 1, 1, 1] } })];
   assert.deepEqual([has(lift([900, 1200, 1, 1]), 'ascenseur'), has(lift([900, 1200, 1, 1]), 'ascenseur', 4), has(lift([901, 1200, 1, 1]), 'ascenseur'), has([play({ disc: 'D', a: [1, 4], b: [2, 3] })], 'ascenseur')], [true, false, false, false]);
   assert.deepEqual([has(times(5, () => lose()), 'coeur'), has(times(6, () => lose()), 'coeur')], [false, true]);
-  assert.equal(new Set(r.BADGES.map((b) => b.id)).size, 28);
+  assert.equal(new Set(r.BADGES.map((b) => b.id)).size, 30);
 });
 
 test('super admin et mot de passe perdu', async (t) => {
