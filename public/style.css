@@ -150,3 +150,5 @@ dl { margin: 0; display: grid; gap: .2rem; } dt { font-size: .9rem; color: var(-
 .boostcall { display: flex; align-items: center; gap: .7rem; padding: .8rem 1.1rem; text-decoration: none; background: var(--tint); } .boostcall:hover strong { text-decoration: underline; }
 .played { display: block; color: var(--ink); font-weight: 600; }
 dialog .played { color: inherit; }
+.br { display: none; } @media (max-width: 480px) { .br { display: block; width: 100%; } .who .stats { gap: .6rem 1.1rem; } .who .stats b { font-size: 1.5rem; } }
+@media (max-width: 23rem) { .who { gap: .8rem; } .who > .mascot { width: 4rem; } .who .stats { gap: .6rem .8rem; } .who .stats b { font-size: 1.35rem; } .tabs { gap: 0; padding: .3rem .2rem; } .tabs a { font-size: .85rem; padding: .55rem .15rem; } }
