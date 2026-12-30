@@ -1,6 +1,7 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS } from '/scoring.js';
 import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
+import { statsPage, bindStats } from '/stats.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -158,7 +159,7 @@ async function joinLink(code) {
 
 // ---------- Club ----------
 const view = { period: 'season', disc: '' };
-const TABS = [['', 'Classement'], ['matchs', 'Matchs'], ['joueurs', 'Joueurs'], ['reglages', 'Réglages']];
+const TABS = [['', 'Classement'], ['matchs', 'Matchs'], ['joueurs', 'Joueurs'], ['stats', 'Stats'], ['reglages', 'Réglages']];
 
 async function club(id, tab = '', arg) {
   const c = await api('GET', `/clubs/${id}?${new URLSearchParams(view)}`);
@@ -173,7 +174,7 @@ async function club(id, tab = '', arg) {
       ${tab === 'match' ? '' : me ? `<a class="btn primary declare" href="#/club/${id}/match">Déclarer un match</a>` : `<a class="btn declare" href="#/club/${id}/moi">Choisir mon nom</a>`}</div>
     <nav class="tabs" aria-label="Club">${TABS.map(([t, l]) => `<a href="#/club/${id}${t && '/' + t}" ${t === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav><div id="body" class="stack"></div>`;
   const ctx = { c, me, byId, body: $('#body'), reload: () => club(id, tab, arg) };
-  await ({ '': board, matchs: matches, joueurs: players, joueur: player, match: matchForm, reglages: settings }[tab] || board)(ctx, arg);
+  await ({ '': board, matchs: matches, joueurs: players, stats, joueur: player, match: matchForm, reglages: settings }[tab] || board)(ctx, arg);
 }
 
 function gate(c) {
@@ -218,7 +219,8 @@ const seg = (key, opts) => `<div class="seg ${key === 'disc' ? 'discs' : ''}" ro
 /** « Saison du 1er septembre 2026 au 30 juin 2027 », sous les boutons, quand ce filtre est choisi. */
 const seasonDay = (t, year = 'numeric') => new Date(t).toLocaleDateString('fr-FR', { timeZone: 'UTC', day: 'numeric', month: 'long', year }).replace(/^1 /, '1er ');
 const seasonNote = ({ season: s }) => (view.period !== 'season' ? '' : `<p class="small soft">${s.over ? `Saison terminée le ${seasonDay(s.last)}. Les matchs joués depuis sont hors saison : ils apparaissent avec les autres périodes.` : `Saison du ${seasonDay(s.from)} au ${seasonDay(s.last)}.`}</p>`);
-const filters = (c) => `<div class="row between">${seg('period', [['week', 'Cette semaine', 'Semaine'], ['month', 'Ce mois', 'Mois'], ['season', 'Saison'], ['all', 'Toujours']])}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>${seasonNote(c)}`;
+const periods = () => seg('period', [['week', 'Cette semaine', 'Semaine'], ['month', 'Ce mois', 'Mois'], ['season', 'Saison'], ['all', 'Toujours']]);
+const filters = (c) => `<div class="row between">${periods()}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>${seasonNote(c)}`;
 
 function board({ c, me, body, reload }) {
   const ranked = c.players.filter((p) => p.active && p.stats.played).sort((a, b) => b.stats.points - a.stats.points || b.stats.won / b.stats.played - a.stats.won / a.stats.played);
@@ -303,6 +305,15 @@ async function matches(ctx) {
   const parts = [[counts.S, 'simple'], [counts.D, 'double'], [counts.M, 'mixte']].filter(([k]) => k).map(([k, w]) => plural(k, w));
   total.innerHTML = view.disc ? `<strong>${plural(n, 'match')} en ${DISC[view.disc].toLowerCase()}</strong>${mine} ${when}${all ? `, sur ${all}` : ''}` : `<strong>${plural(n, 'match')}</strong>${mine} ${when}${parts.length > 1 ? ` : ${parts.join(', ')}` : ''}`;
   if (!n) box.innerHTML = `<div class="card who">${mascot(3)}<div class="stack"><h2>Silence dans le gymnase</h2><p class="soft">Aucun match à afficher avec ces choix. Qui se lance ?</p></div></div>`;
+}
+
+async function stats(ctx) {
+  const { c, byId, body } = ctx, s = await api('GET', `/clubs/${c.id}/stats?${new URLSearchParams({ period: view.period })}`);
+  const link = (id) => `<a href="#/club/${c.id}/joueur/${id}">${esc(byId.get(id)?.name ?? 'Ancien joueur')}</a>`;
+  const empty = `<div class="card who">${mascot(2)}<div class="stack"><h2>Rien à compter</h2><p class="soft">Aucun match sur cette période. Essayez-en une autre.</p></div></div>`;
+  body.innerHTML = `<div class="row">${periods()}</div>${seasonNote(c)}${statsPage(s, { link, face: (id) => mascot(id), icon: discIcon, empty })}`;
+  bindStats(body);
+  onClick('[data-k]', async (b) => { view.period = b.dataset.v; await stats(ctx); $(`[data-v="${b.dataset.v}"]`, body)?.focus({ preventScroll: true }); });
 }
 
 function players({ c, body }) {

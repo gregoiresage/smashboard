@@ -704,6 +704,16 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       };
     }],
 
+    // Page « Stats » : la période choisie, et le calendrier des 53 dernières semaines.
+    ['GET', /^\/api\/clubs\/(\d+)\/stats$/, 'member', async ({ params, query }) => {
+      const list = rules.scoreMatches((await all('SELECT * FROM matches WHERE club_id=?', params[0])).map((m) => ({ ...shapeMatch(m), women: m.women })));
+      const { upset, tight, ...stats } = rules.clubStats(list.filter(inPeriod(query.get('period'), seasonOf(await getClub(params[0])))));
+      const brief = (m) => ({ id: m.id, a: m.a, b: m.b, sets: m.sets, winner: m.winner, played_at: m.played_at });
+      const today = Date.parse(parisDay(Date.now())), from = periodStart('week') - 52 * 7 * DAY, calendar = {};
+      for (const day of list.map((m) => rules.midnight(m.played_at))) if (day >= from && day <= today) calendar[day] = (calendar[day] || 0) + 1;
+      return { ...stats, upset: upset && { ...brief(upset.match), chance: upset.chance }, tight: tight && brief(tight), calendar: { from, today, days: calendar } };
+    }],
+
     ['POST', /^\/api\/clubs\/(\d+)\/matches$/, 'member', async ({ params, body, session }) => {
       const club = await getClub(params[0]);
       const author = (await getPlayer(body.me, club.id)) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
@@ -750,7 +760,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const files = {
     '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
     '/scoring.js': ['../scoring.js', 'text/javascript'],
-    '/art.js': ['art.js', 'text/javascript'], '/podium.js': ['podium.js', 'text/javascript'], '/fredoka.woff2': ['fredoka.woff2', 'font/woff2'],
+    '/art.js': ['art.js', 'text/javascript'], '/podium.js': ['podium.js', 'text/javascript'], '/stats.js': ['stats.js', 'text/javascript'], '/fredoka.woff2': ['fredoka.woff2', 'font/woff2'],
     '/favicon.svg': ['favicon.svg', 'image/svg+xml'], '/icon-180.png': ['icon-180.png', 'image/png'],
   };
 

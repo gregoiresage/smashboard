@@ -76,6 +76,23 @@ test('3e match identique en 7 jours : points divisés par deux', () => {
   assert.deepEqual(r.scoreMatches([m(1), m(2), m(3)]).map((x) => x.ptsA), [30, 30, 15]);
 });
 
+test('statistiques du club', () => {
+  const day = Date.parse('2026-12-28'); // un lundi
+  const g = (id, disc, a, b, sets, winner, prob_a, ago = 0, women = 0) => ({ id, disc, a, b, sets, winner, prob_a, women, played_at: day - ago * 864e5 });
+  const s = r.clubStats([
+    g(1, 'S', [1], [2], [[15, 13], [15, 13]], 'A', 0.5, 7), g(2, 'S', [2], [1], [[15, 3], [15, 3]], 'A', 0.2, 0, 1),
+    g(3, 'D', [1, 2], [3, 4], [[15, 5], [5, 15], [15, 5]], 'A', 0.7), g(4, 'M', [3, 4], [2, 5], [[5, 15], [5, 15]], 'B', 0.6),
+  ]);
+  assert.deepEqual([s.total, s.discs, s.mixed, s.long, s.players, s.days], [4, { S: 2, D: 1, M: 1 }, 1, 1, 5, 2]);
+  assert.deepEqual(s.weekdays, [4, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(s.top.slice(0, 2), [[2, 4], [1, 3]]);
+  assert.deepEqual(s.rivals, [{ ids: [1, 2], n: 2, wins: [1, 1] }]);
+  assert.deepEqual(s.partners, [{ ids: [3, 4], n: 2 }]);
+  assert.deepEqual([s.upset.match.id, s.upset.chance, s.tight.id, s.busiest], [2, 0.2, 1, { day, n: 3 }]);
+  const none = r.clubStats([]);
+  assert.deepEqual([none.total, none.upset, none.tight, none.busiest, none.top], [0, null, null, null, []]);
+});
+
 test('parcours complet', async (t) => {
   let ffbadDown = false;
   const clubs = [['BAD29', 'BAD TEST'], ['JUM29', 'Club Jumeau'], ['ROB56', 'Club Robot'], ['AB13-29', 'Autre nom']].map(([ffbad_code, name]) => ({ ffbad_id: '9', ffbad_code, name, city: 'BREST', postcode: '29200' }));
@@ -372,6 +389,10 @@ test('parcours complet', async (t) => {
   assert.deepEqual((await feed(owner)).matches.find((m) => m.id === mid).reactions.sort(), [[anaId, 'choc'], [lea, 'rire']].sort());
   assert.deepEqual((await react(ana, anaId, '')).reactions, [[lea, 'rire']], 'annulée');
   assert.deepEqual([(await react(stranger, lea, 'feu')).status, (await react(ana, anaId, '<b>')).status, (await react(ana, 99999, 'feu')).status, (await react(ana, anaId, 'feu', 99999)).status], [401, 400, 400, 404]);
+  const figures = await ana('GET', `/clubs/${id}/stats?period=all`), listed2 = (await ana('GET', `/clubs/${id}/matches?period=all`)).total;
+  assert.deepEqual([figures.status, figures.total, (await stranger('GET', `/clubs/${id}/stats`)).status], [200, listed2, 401]);
+  assert.ok(listed2 > 0 && Object.values(figures.calendar.days).length > 0);
+  assert.ok(!JSON.stringify(figures).includes('session'), 'aucune donnée de connexion');
   assert.equal((await owner('DELETE', `/clubs/${id}/matches/${mid}`)).status, 200);
   assert.equal((await db.execute('SELECT * FROM reactions')).rows.length, 0, 'effacées avec le match');
 

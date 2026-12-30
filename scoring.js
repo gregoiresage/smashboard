@@ -221,3 +221,40 @@ export function podium(scored) {
   const all = [...total.values()];
   return [...total].map(([id, points]) => ({ id, points, place: 1 + all.filter((x) => x > points).length })).filter((x) => x.place <= 3);
 }
+
+/** Minuit UTC du jour d'un match. */
+export const midnight = (t) => t - (t % 864e5);
+/** Les plus grandes valeurs d'une Map, sous la forme [clé, valeur] ; à égalité, l'ordre d'arrivée. */
+const topOf = (map, size) => [...map].sort((x, y) => y[1] - x[1]).slice(0, size);
+/**
+ * Statistiques d'un club sur les matchs donnés (déjà triés par date). Les joueurs sont des identifiants.
+ * top : [[joueur, matchs]] ; partners et rivals : paires vues au moins deux fois ; upset, tight : matchs marquants, ou null.
+ */
+export function clubStats(matches) {
+  const discs = { S: 0, D: 0, M: 0 }, weekdays = Array(7).fill(0);
+  const played = new Map(), days = new Map(), partners = new Map(), rivals = new Map();
+  const add = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+  let mixed = 0, long = 0, upset = null, tight = null, chance = 0.5, gap = Infinity;
+  for (const m of matches) {
+    discs[m.disc]++;
+    if (m.women) mixed++;
+    if (m.sets.length === 3) long++;
+    weekdays[(new Date(m.played_at).getUTCDay() + 6) % 7]++; // lundi d'abord
+    add(days, midnight(m.played_at));
+    for (const id of [...m.a, ...m.b]) add(played, id);
+    for (const side of [m.a, m.b]) if (side.length === 2) add(partners, sideKey(side));
+    if (m.a.length === 1) add(rivals, sideKey([...m.a, ...m.b]));
+    const p = m.winner === 'A' ? m.prob_a : 1 - m.prob_a;
+    if (p < chance) { chance = p; upset = m; }
+    const g = m.sets.reduce((n, [x, y]) => n + Math.abs(x - y), 0) / m.sets.length; // écart moyen par set
+    if (g < gap || (g === gap && m.sets.length >= tight.sets.length)) { gap = g; tight = m; }
+  }
+  const pairs = (map) => topOf(map, 3).filter(([, n]) => n > 1).map(([key, n]) => ({ ids: key.split('+').map(Number), n }));
+  const wins = ([x, y]) => matches.filter((m) => m.a.length === 1 && [m.a[0], m.b[0]].includes(x) && [m.a[0], m.b[0]].includes(y)).reduce((w, m) => { w[(m.winner === 'A' ? m.a : m.b)[0] === x ? 0 : 1]++; return w; }, [0, 0]);
+  const [best] = topOf(days, 1);
+  return {
+    total: matches.length, discs, mixed, long, weekdays, players: played.size, days: days.size, top: topOf(played, 10),
+    partners: pairs(partners), rivals: pairs(rivals).map((r) => ({ ...r, wins: wins(r.ids) })),
+    upset: upset && { match: upset, chance }, tight, busiest: best ? { day: best[0], n: best[1] } : null,
+  };
+}
