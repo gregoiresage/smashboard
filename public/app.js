@@ -1,5 +1,5 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames, BOOSTS, BOOST_LOCK, BOOST_MAX, BOOST_STOCK, pointsOf } from '/scoring.js';
-import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon } from '/art.js';
+import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 import { statsPage, bindStats } from '/stats.js';
 
@@ -231,6 +231,8 @@ const seasonNote = ({ season: s }) => (view.period !== 'season' ? '' : `<p class
 const periods = () => seg('period', [['week', 'Cette semaine', 'Semaine'], ['month', 'Ce mois', 'Mois'], ['season', 'Saison'], ['all', 'Toujours']]);
 const filters = (c) => `<div class="row between">${periods()}${seg('disc', [['', 'Tout'], ['S', 'Simple'], ['D', 'Double'], ['M', 'Mixte']])}</div>${seasonNote(c)}`;
 
+/** Chiffre de la fiche d'un joueur : l'icône remplace le libellé, qui reste au survol et pour les lecteurs d'écran. */
+const stat = (label, icon, value) => `<span title="${label}"><b>${value}</b><span role="img" aria-label="${label}">${icon}</span></span>`;
 const boost = (id) => BOOSTS.find((b) => b.id === id);
 const armedIcon = (p) => { const b = p.boosts?.armed && boost(p.boosts.armed.kind); return b ? ` <span role="img" aria-label="${b.name} activé" title="${b.name} activé">${b.icon}</span>` : ''; };
 const hour = (t) => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -354,7 +356,7 @@ function players({ c, body }) {
 function player({ c, me, byId, body, reload }, pid) {
   const p = byId.get(Number(pid));
   if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
-  body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats"><span><b>${p.stats.points}</b>points</span><span><b>${p.stats.won}/${p.stats.played}</b>victoires</span><i class="br"></i><span><b>${showCote(p, 's')}</b>simple</span><span><b>${showCote(p, 'd')}</b>double</span><span><b>${showCote(p, 'm')}</b>mixte</span></div>
+  body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats">${stat('Points', starIcon, p.stats.points)}${stat('Victoires', cupIcon, `${p.stats.won}/${p.stats.played}`)}<i class="br"></i>${[['s', 'simple'], ['d', 'double'], ['m', 'mixte']].map(([d, l]) => stat(`Cote en ${l}`, discIcon(d.toUpperCase()), showCote(p, d))).join('')}</div>
       <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? `<a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>.` : ''} Points et victoires : période choisie dans le classement.</p></div></div>
     ${p.active && !c.season.over ? boostCard(p, p === me, c.admin) : ''}
     ${p.medals.length ? `<section class="stack"><h2>${p.medals.length > 1 ? 'Médailles' : 'Médaille'} de saison</h2><ul class="badges">${p.medals.map((m) => `<li class="got">${podiumIcon(m.place)}<span><strong>${PODIUM[m.place]}</strong><span class="small">Saison ${m.season}, ${m.points.toLocaleString('fr-FR')} points</span></span></li>`).join('')}</ul></section>` : ''}
