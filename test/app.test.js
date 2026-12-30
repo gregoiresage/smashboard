@@ -188,6 +188,8 @@ test('statistiques du club', () => {
   assert.deepEqual(s.rivals, [{ ids: [1, 2], n: 2, wins: [1, 1] }]);
   assert.deepEqual(s.partners, [{ ids: [3, 4], n: 2 }]);
   assert.deepEqual([s.upset.match.id, s.upset.chance, s.tight.id, s.busiest], [2, 0.2, 1, { day, n: 3 }]);
+  const boosted = r.clubStats(r.scoreMatches([{ 1: 'feu', 2: 'filet' }, { 2: 'feu' }, undefined].map((boosts, i) => ({ ...g(i + 1, 'S', [1], [2], [[15, 3], [15, 3]], 'A', 0.5, 20 - 10 * i), boosts }))));
+  assert.deepEqual([boosted.boosters, boosted.kinds, s.boosters], [[[2, 2], [1, 1]], { feu: 2, filet: 1 }, []]);
   const none = r.clubStats([]);
   assert.deepEqual([none.total, none.upset, none.tight, none.busiest, none.top], [0, null, null, null, []]);
 });

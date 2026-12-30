@@ -24,7 +24,7 @@ function calendar({ from, today, days }) {
 /** Barres horizontales : [[libellé en HTML, valeur]]. */
 const bars = (rows) => { const max = Math.max(1, ...rows.map((r) => r[1])); return `<ul class="bars">${rows.map(([label, n]) => `<li><span>${label}</span><span class="track"><i data-w="${100 * n / max}"></i></span><b>${n}</b></li>`).join('')}</ul>`; };
 
-export function statsPage(s, { link, face, icon, empty }) {
+export function statsPage(s, { link, face, icon, boosts, empty }) {
   const share = (n) => Math.round(100 * n / s.total), both = (ids) => ids.map(link).join(' et ');
   const cal = `<section class="card stack"><h2>Les jours de match, sur 12 mois</h2>${calendar(s.calendar)}</section>`;
   if (!s.total) return empty + cal;
@@ -46,6 +46,8 @@ export function statsPage(s, { link, face, icon, empty }) {
     ${cal}
     <div class="grid2"><section class="card stack"><h2>Les plus assidus</h2>${bars(s.top.map(([id, n]) => [`${face(id)}${link(id)}`, n]))}<p class="small soft">En nombre de matchs joués.</p></section>
       <section class="card stack"><h2>Le jour préféré du club</h2>${bars(WEEK.map((d, i) => [d, s.weekdays[i]]))}<p class="small soft">En nombre de matchs joués.</p></section></div>
+    <section class="card stack"><h2>Les accros aux bonus</h2>${s.boosters.length ? `${bars(s.boosters.map(([id, n]) => [`${face(id)}${link(id)}`, n]))}<p class="small soft">En nombre de bonus joués.</p>
+      <ul class="legend">${boosts.filter((b) => s.kinds[b.id]).map((b) => `<li>${b.icon}<span>${b.name}</span><b>${s.kinds[b.id]}</b></li>`).join('')}</ul>` : '<p class="soft">Aucun bonus joué sur cette période. Qui se lance ?</p>'}</section>
     ${records.length ? `<section class="card stack"><h2>À retenir</h2><dl>${records.map(([t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join('')}</dl></section>` : ''}
     ${duos.length ? `<section class="card stack"><h2>Ils ne se quittent plus</h2><ul class="list">${duos.map(([t, d, n]) => `<li class="row between"><span><span class="small soft">${t}</span><br>${d}</span><span class="small soft">${matchs(n)}</span></li>`).join('')}</ul></section>` : ''}`;
 }

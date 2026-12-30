@@ -255,11 +255,11 @@ export const midnight = (t) => t - (t % 864e5);
 const topOf = (map, size) => [...map].sort((x, y) => y[1] - x[1]).slice(0, size);
 /**
  * Statistiques d'un club sur les matchs donnés (déjà triés par date). Les joueurs sont des identifiants.
- * top : [[joueur, matchs]] ; partners et rivals : paires vues au moins deux fois ; upset, tight : matchs marquants, ou null.
+ * top : [[joueur, matchs]] ; boosters : [[joueur, bonus joués]], kinds : { bonus: fois joué } ; partners et rivals : paires vues au moins deux fois ; upset, tight : matchs marquants, ou null.
  */
 export function clubStats(matches) {
   const discs = { S: 0, D: 0, M: 0 }, weekdays = Array(7).fill(0);
-  const played = new Map(), days = new Map(), partners = new Map(), rivals = new Map();
+  const played = new Map(), days = new Map(), partners = new Map(), rivals = new Map(), boosters = new Map(), kinds = {};
   const add = (map, key) => map.set(key, (map.get(key) || 0) + 1);
   let mixed = 0, long = 0, upset = null, tight = null, chance = 0.5, gap = Infinity;
   for (const m of matches) {
@@ -269,6 +269,7 @@ export function clubStats(matches) {
     weekdays[(new Date(m.played_at).getUTCDay() + 6) % 7]++; // lundi d'abord
     add(days, midnight(m.played_at));
     for (const id of [...m.a, ...m.b]) add(played, id);
+    for (const id of Object.keys(m.extra || {})) { add(boosters, Number(id)); kinds[m.boosts[id]] = (kinds[m.boosts[id]] || 0) + 1; }
     for (const side of [m.a, m.b]) if (side.length === 2) add(partners, sideKey(side));
     if (m.a.length === 1) add(rivals, sideKey([...m.a, ...m.b]));
     const p = m.winner === 'A' ? m.prob_a : 1 - m.prob_a;
@@ -280,7 +281,7 @@ export function clubStats(matches) {
   const wins = ([x, y]) => matches.filter((m) => m.a.length === 1 && [m.a[0], m.b[0]].includes(x) && [m.a[0], m.b[0]].includes(y)).reduce((w, m) => { w[(m.winner === 'A' ? m.a : m.b)[0] === x ? 0 : 1]++; return w; }, [0, 0]);
   const [best] = topOf(days, 1);
   return {
-    total: matches.length, discs, mixed, long, weekdays, players: played.size, days: days.size, top: topOf(played, 10),
+    total: matches.length, discs, mixed, long, weekdays, players: played.size, days: days.size, top: topOf(played, 10), boosters: topOf(boosters, 5), kinds,
     partners: pairs(partners), rivals: pairs(rivals).map((r) => ({ ...r, wins: wins(r.ids) })),
     upset: upset && { match: upset, chance }, tight, busiest: best ? { day: best[0], n: best[1] } : null,
   };

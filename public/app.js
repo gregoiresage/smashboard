@@ -339,7 +339,7 @@ async function stats(ctx) {
   const { c, byId, body } = ctx, s = await api('GET', `/clubs/${c.id}/stats?${new URLSearchParams({ period: view.period })}`);
   const link = (id) => `<a href="#/club/${c.id}/joueur/${id}">${esc(byId.get(id)?.name ?? 'Ancien joueur')}</a>`;
   const empty = `<div class="card who">${mascot(2)}<div class="stack"><h2>Rien à compter</h2><p class="soft">Aucun match sur cette période. Essayez-en une autre.</p></div></div>`;
-  body.innerHTML = `<div class="row">${periods()}</div>${seasonNote(c)}${statsPage(s, { link, face: (id) => mascot(id), icon: discIcon, empty })}`;
+  body.innerHTML = `<div class="row">${periods()}</div>${seasonNote(c)}${statsPage(s, { link, face: (id) => mascot(id), icon: discIcon, boosts: BOOSTS, empty })}`;
   bindStats(body);
   onClick('[data-k]', async (b) => { view.period = b.dataset.v; await stats(ctx); $(`[data-v="${b.dataset.v}"]`, body)?.focus({ preventScroll: true }); });
 }
