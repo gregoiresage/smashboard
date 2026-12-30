@@ -67,12 +67,34 @@ export const winPoints = (p) => Math.min(WIN_MAX, Math.round(15 / p));
 /** Points d'une défaite : 5, et 5 de plus si un set est pris. */
 export const lossPoints = (tookSet) => (tookSet ? 10 : 5);
 
+/**
+ * Bonus d'un joueur : gagnés en jouant, activés avant un match, consommés par ce match même en cas de défaite.
+ * Ils ne changent que les points de ce joueur, et n'ont pas d'effet sur un match compté à moitié.
+ */
+export const BOOSTS = [
+  { id: 'feu', icon: '🔥', name: 'Volant en feu', effect: 'Points doublés si vous gagnez.', gain: 'Jouer 3 semaines de suite' },
+  { id: 'quitte', icon: '🎲', name: 'Quitte ou double', effect: 'Points triplés si vous gagnez, zéro si vous perdez.', gain: 'Gagner avec 30 % de chances ou moins' },
+  { id: 'filet', icon: '🛡️', name: 'Filet de sécurité', effect: 'Si vous perdez, vous marquez comme pour une victoire, avec 30 points au maximum.', gain: 'Perdre 3 matchs de suite' },
+];
+export const BOOST_MAX = 200; // points d'un match, bonus compris
+export const BOOST_STOCK = 2; // bonus en réserve
+export const BOOST_LOCK = 10 * 6e4; // délai avant qu'un bonus activé compte, et ne puisse plus être annulé
+const boostExtra = (kind, won, base, p) => {
+  if (kind === 'feu') return won ? Math.min(BOOST_MAX, 2 * base) - base : 0;
+  if (kind === 'quitte') return won ? Math.min(BOOST_MAX, 3 * base) - base : -base;
+  // jamais plus que ce qu'aurait rapporté la victoire : perdre exprès ne doit rien valoir de plus
+  if (kind === 'filet') return won ? 0 : Math.max(0, Math.min(winPoints(0.5), winPoints(p)) - base);
+  return 0;
+};
+/** Points d'un joueur dans un match compté, bonus compris. */
+export const pointsOf = (m, id) => (m.a.includes(id) ? m.ptsA : m.ptsB) + (m.extra?.[id] || 0);
+
 const WEEK = 7 * 864e5;
 const sideKey = (ids) => [...ids].sort((x, y) => x - y).join('+');
 
 /**
  * matches : [{id, disc, a:[ids], b:[ids], sets, winner, prob_a, played_at}] confirmés.
- * Ajoute ptsA / ptsB. À partir du 3e match identique en 7 jours, les points sont divisés par deux.
+ * Ajoute ptsA / ptsB, et extra ({ joueur: points en plus ou en moins }) si des bonus ont été joués (boosts : { joueur: bonus }). À partir du 3e match identique en 7 jours, les points sont divisés par deux.
  */
 export function scoreMatches(matches) {
   const seen = new Map();
@@ -85,7 +107,12 @@ export function scoreMatches(matches) {
     const k = halved ? 0.5 : 1;
     const win = Math.round(winPoints(pWinner) * k);
     const loss = Math.round(lossPoints(m.sets.length === 3) * k);
-    return { ...m, halved, ptsA: m.winner === 'A' ? win : loss, ptsB: m.winner === 'B' ? win : loss };
+    const out = { ...m, halved, ptsA: m.winner === 'A' ? win : loss, ptsB: m.winner === 'B' ? win : loss };
+    if (m.boosts && !halved) out.extra = Object.fromEntries(Object.entries(m.boosts).map(([id, kind]) => {
+      const side = m.a.includes(Number(id)) ? 'A' : 'B', won = m.winner === side;
+      return [id, boostExtra(kind, won, won ? win : loss, side === 'A' ? m.prob_a : 1 - m.prob_a)];
+    }));
+    return out;
   });
 }
 
@@ -150,7 +177,7 @@ export function playerStats(playerId, scored) {
     const won = m.winner === side, [mine, others] = side === 'A' ? [m.a, m.b] : [m.b, m.a];
     const mate = mine.find((id) => id !== playerId), cap = FORMATS[m.target] ?? FORMATS[15];
     s.played++;
-    s.points += side === 'A' ? m.ptsA : m.ptsB;
+    s.points += pointsOf(m, playerId);
     got.add('debut');
     if (lost >= 5) got.add('coeur');
     lost = won ? 0 : lost + 1;
@@ -216,7 +243,7 @@ export function playerStats(playerId, scored) {
  */
 export function podium(scored) {
   const total = new Map();
-  for (const m of scored) for (const [ids, pts] of [[m.a, m.ptsA], [m.b, m.ptsB]]) for (const id of ids) total.set(id, (total.get(id) || 0) + pts);
+  for (const m of scored) for (const id of [...m.a, ...m.b]) total.set(id, (total.get(id) || 0) + pointsOf(m, id));
   if (total.size < 3) return [];
   const all = [...total.values()];
   return [...total].map(([id, points]) => ({ id, points, place: 1 + all.filter((x) => x > points).length })).filter((x) => x.place <= 3);
@@ -276,4 +303,32 @@ export function shortNames(fullNames) {
     while (n < p.tail.length && others.some((o) => o.tail.startsWith(p.tail.slice(0, n)))) n++; // Thomas Du. et Thomas Da.
     return [p.full, `${p.first} ${p.last[0].toUpperCase()}${p.last.slice(1, n).toLowerCase()}${n < p.last.length ? '.' : ''}`];
   }));
+}
+
+/**
+ * Bonus en réserve d'un joueur après les matchs d'une saison (scored, dans l'ordre), y compris celui qu'il a activé.
+ * Rien n'est stocké : chaque match retire le bonus qu'il a consommé, puis ajoute ceux qu'il fait gagner, s'il reste de la place.
+ */
+export function boostStock(playerId, scored) {
+  const clubWeeks = [...new Set(scored.map((m) => weekOf(m.played_at)))].sort((x, y) => x - y);
+  let stock = [], week = null, run = 0, lost = 0;
+  const win = (kind) => { if (stock.length < BOOST_STOCK) stock.push(kind); };
+  for (const m of scored) {
+    const side = m.a.includes(playerId) ? 'A' : m.b.includes(playerId) ? 'B' : null;
+    if (!side) continue;
+    const used = stock.indexOf(m.boosts?.[playerId]);
+    if (used >= 0) stock.splice(used, 1);
+    const w = weekOf(m.played_at);
+    if (w !== week) { // une semaine où le club n'a pas joué ne casse pas la série
+      run = week !== null && clubWeeks[clubWeeks.indexOf(w) - 1] === week ? run + 1 : 1;
+      week = w;
+      if (run % 3 === 0) win('feu');
+    }
+    if (m.halved) continue; // toujours le même match : ni exploit ni consolation
+    if (m.winner === side) {
+      lost = 0;
+      if ((side === 'A' ? m.prob_a : 1 - m.prob_a) <= 0.3) win('quitte');
+    } else if (++lost === 3) { lost = 0; win('filet'); }
+  }
+  return stock;
 }

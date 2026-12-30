@@ -84,6 +84,97 @@ test('prénoms affichés', () => {
   assert.deepEqual(short('Thomas ROUX', 'Thomas ROUX', 'Thomas'), ['Thomas R.', 'Thomas']);
 });
 
+test('bonus : effets et réserve', () => {
+  const day = Date.parse('2026-12-07'), W = 7 * 864e5; // un lundi
+  let id = 0;
+  const g = (winner, { p = 0.5, at = 0, boosts, a = [1], b = [2 + id] } = {}) => ({ id: ++id, disc: 'S', a, b, sets: [[15, 3], [15, 3]], winner, prob_a: p, boosts, played_at: day + at });
+  const pts = (...x) => { const [m] = r.scoreMatches([g(...x)]); return [r.pointsOf(m, 1), r.pointsOf(m, m.b[0])]; };
+  assert.deepEqual([pts('A'), pts('A', { boosts: { 1: 'feu' } }), pts('B', { boosts: { 1: 'feu' } })], [[30, 5], [60, 5], [5, 30]]);
+  assert.deepEqual([pts('A', { boosts: { 1: 'quitte' } }), pts('B', { boosts: { 1: 'quitte' } })], [[90, 5], [0, 30]]);
+  assert.deepEqual([pts('A', { p: 0.1, boosts: { 1: 'feu' } })[0], pts('A', { p: 0.1, boosts: { 1: 'quitte' } })[0]], [200, 200], 'plafond');
+  assert.deepEqual([pts('B', { boosts: { 1: 'filet' } })[0], pts('B', { p: 0.1, boosts: { 1: 'filet' } })[0], pts('B', { p: 0.9, boosts: { 1: 'filet' } })[0], pts('A', { boosts: { 1: 'filet' } })[0]], [30, 30, 17, 30], 'jamais mieux que gagner');
+  const same = r.scoreMatches([0, 1, 2].map((i) => g('A', { b: [2], at: i, boosts: i === 2 ? { 1: 'feu' } : undefined })));
+  assert.deepEqual([same[2].halved, r.pointsOf(same[2], 1)], [true, 15], 'sans effet sur un match compté à moitié');
+  assert.equal(r.playerStats(1, r.scoreMatches([g('A', { boosts: { 1: 'feu' } })])).points, 60);
+
+  const stock = (...list) => r.boostStock(1, r.scoreMatches(list));
+  assert.deepEqual(stock(g('A'), g('A', { at: W }), g('A', { at: 2 * W })), ['feu'], '3 semaines');
+  assert.deepEqual(stock(g('A'), g('A', { at: 5 * W }), g('A', { at: 9 * W })), ['feu'], 'semaines sans match du club');
+  assert.deepEqual(stock(g('A'), g('A', { at: W, a: [98], b: [99] }), g('A', { at: 2 * W }), g('A', { at: 3 * W })), [], 'série cassée');
+  assert.deepEqual(stock(g('A', { p: 0.3 })), ['quitte']);
+  assert.deepEqual(stock(g('B'), g('B'), g('B')), ['filet']);
+  assert.deepEqual(stock(g('B'), g('B'), g('A'), g('B')), []);
+  assert.deepEqual(stock(g('A', { p: 0.2 }), g('A', { p: 0.2 }), g('A', { p: 0.2 })), ['quitte', 'quitte'], 'deux au plus');
+  assert.deepEqual(stock(g('A', { p: 0.2 }), g('B', { boosts: { 1: 'quitte' } })), [], 'consommé');
+});
+
+test('bonus : activation et match', async (t) => {
+  const ffbad = { searchClubs: async (q) => [{ ffbad_id: '9', ffbad_code: q, name: 'Club ' + q, city: 'BREST', postcode: '29200' }], clubPlayers: async () => [] };
+  const { server, db } = await createApp({ url: ':memory:', ffbad });
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => server.close());
+  const device = () => { let jar = ''; return async (method, path, body) => {
+    const res = await fetch(`http://localhost:${server.address().port}/api${path}`, { method, headers: { 'Content-Type': 'application/json', Cookie: jar }, body: body && JSON.stringify(body) });
+    jar = res.headers.get('set-cookie')?.split(';')[0] ?? jar;
+    return { status: res.status, ...(await res.json()) };
+  }; };
+  const owner = device(), member = device();
+  const { id } = await owner('POST', '/clubs', { ffbad_code: 'AAA29', password: 'motdepasse-test' }), at = `/clubs/${id}`;
+  await owner('POST', at + '/season', { start: '01-01', end: '12-31' });
+  await member('POST', '/join', { code: (await owner('GET', at)).code });
+  const add = async (name) => Number((await db.execute({ sql: "INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,'F',1000,1000,1000,1,1)", args: [id, name] })).lastInsertRowid);
+  const [ana, bea, cam] = [await add('Ana A'), await add('Bea B'), await add('Cam C')];
+  const day = (ago = 0) => new Date(Date.now() - ago * 864e5).toISOString().slice(0, 10);
+  const play = async (b, sets = [[15, 3], [15, 3]], played_at = day()) => (await member('POST', at + '/matches', { me: ana, a: [ana], b: [b], sets, played_at })).id;
+  const boosts = async (who = ana) => (await member('GET', at)).players.find((p) => p.id === who).boosts;
+  const points = async (mid) => { const m = (await member('GET', `${at}/matches?period=all&id=${mid}`)).matches[0]; return [r.pointsOf(m, ana), m.boosts?.[ana]]; };
+  const arm = async (kind, who = member) => (await who('POST', at + '/boost', { me: ana, kind })).status;
+  const age = (min) => db.execute(`UPDATE boosts SET armed_at=armed_at-${min * 6e4} WHERE match_id IS NULL`);
+  const loses = [[3, 15], [3, 15]];
+
+  assert.deepEqual([await arm('filet'), (await device()('POST', at + '/boost', { me: ana, kind: 'feu' })).status, await boosts()], [400, 401, { stock: [], armed: null }]);
+  const first = [await play(bea, loses), await play(cam, loses), await play(bea, loses)];
+  assert.deepEqual([(await boosts()).stock, (await boosts(bea)).stock], [['filet'], []]);
+  assert.deepEqual([await arm('feu'), await arm('filet')], [400, 200]);
+  assert.equal((await boosts()).armed.kind, 'filet');
+  const early = await play(cam, loses);
+  assert.deepEqual([await points(early), !!(await boosts()).armed], [[5, undefined], true], 'activé depuis moins de 10 minutes');
+  assert.deepEqual([await arm(''), (await boosts()).armed, await arm('filet')], [200, null, 200], 'annulé puis réactivé');
+  await age(11);
+  assert.equal(await arm(''), 403, 'verrouillé');
+  const past = await play(await add('Eva E'), loses, day(1));
+  assert.deepEqual(await points(past), [5, undefined], 'match joué avant l’activation');
+  const dee = await add('Dee D'), used = await play(dee, loses);
+  assert.deepEqual([await points(used), (await boosts()).armed], [[30, 'filet'], null]);
+  assert.ok(!(await boosts()).stock.includes('filet') || (await boosts()).stock.length <= 2);
+  // correction : le bonus suit le résultat ; il revient si le joueur quitte le match ou si le match est supprimé
+  const fix = (a, b, sets) => member('PATCH', `${at}/matches/${used}`, { me: ana, a: [a], b: [b], sets, played_at: day() });
+  await fix(ana, dee, [[15, 3], [15, 3]]);
+  assert.deepEqual(await points(used), [30, 'filet'], 'victoire : 30 points, filet inutile');
+  await fix(bea, dee, loses);
+  assert.equal((await db.execute(`SELECT * FROM boosts WHERE match_id=${used}`)).rows.length, 0);
+  assert.equal(await arm('filet'), 200);
+  await age(11);
+  assert.equal(await arm('', owner), 200, 'le créateur peut annuler');
+  assert.equal(await arm('filet'), 200);
+  await age(11);
+  const again = await play(await add('Fay F'), loses);
+  assert.deepEqual(await points(again), [30, 'filet']);
+  assert.equal((await member('DELETE', `${at}/matches/${again}`)).status, 200);
+  assert.ok((await boosts()).stock.includes('filet'));
+  // hors saison
+  await arm('filet');
+  const [y, m] = [new Date().getUTCMonth(), new Date().getUTCDate()], iso = (d) => new Date(Date.now() + d * 864e5).toISOString().slice(5, 10);
+  if (y > 1 || m > 1) { // saison finie il y a 2 jours
+    assert.equal((await owner('POST', at + '/season', { start: iso(-60), end: iso(-2) })).status, 200);
+    assert.deepEqual([await boosts(), await arm('filet')], [{ stock: [], armed: null }, 400]);
+  }
+  assert.equal((await owner('DELETE', `${at}/players/${ana}`)).status, 200);
+  assert.equal((await owner('DELETE', at, { password: 'motdepasse-test' })).status, 200, 'club supprimé avec ses bonus');
+  assert.equal((await db.execute('SELECT * FROM boosts')).rows.length, 0);
+  assert.equal(first.length, 3);
+});
+
 test('statistiques du club', () => {
   const day = Date.parse('2026-12-28'); // un lundi
   const g = (id, disc, a, b, sets, winner, prob_a, ago = 0, women = 0) => ({ id, disc, a, b, sets, winner, prob_a, women, played_at: day - ago * 864e5 });

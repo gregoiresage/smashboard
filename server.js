@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS matches(id INTEGER PRIMARY KEY, club_id INTEGER NOT N
 CREATE INDEX IF NOT EXISTS matches_club ON matches(club_id);
 CREATE TABLE IF NOT EXISTS reactions(match_id INTEGER NOT NULL REFERENCES matches(id), player_id INTEGER NOT NULL REFERENCES players(id), club_id INTEGER NOT NULL REFERENCES clubs(id), kind TEXT NOT NULL, PRIMARY KEY(match_id,player_id));
 CREATE INDEX IF NOT EXISTS reactions_club ON reactions(club_id);
+CREATE TABLE IF NOT EXISTS boosts(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), player_id INTEGER NOT NULL REFERENCES players(id), kind TEXT NOT NULL, armed_at INTEGER NOT NULL, match_id INTEGER REFERENCES matches(id));
+CREATE INDEX IF NOT EXISTS boosts_club ON boosts(club_id);
+CREATE UNIQUE INDEX IF NOT EXISTS boosts_armed ON boosts(player_id) WHERE match_id IS NULL;
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, club_id INTEGER NOT NULL REFERENCES clubs(id), name TEXT NOT NULL, contact TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
 `;
 
@@ -254,8 +257,35 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const shapeMatch = (m) => ({
     id: m.id, disc: m.disc, a: [m.a1, m.a2].filter(Boolean), b: [m.b1, m.b2].filter(Boolean), sets: JSON.parse(m.sets),
     target: m.target, winner: m.winner, prob_a: rules.withBonus(m.prob_a, m.women), author: m.author, session: m.session, played_at: m.played_at,
-    cotes: m.cotes && JSON.parse(m.cotes),
+    cotes: m.cotes && JSON.parse(m.cotes), women: m.women,
   });
+  /** Matchs d'un club, comptés, dans l'ordre chronologique, avec les bonus joués. */
+  async function loadMatches(clubId) {
+    const [rows, played] = await Promise.all([all('SELECT * FROM matches WHERE club_id=?', clubId), all('SELECT match_id,player_id,kind FROM boosts WHERE club_id=? AND match_id IS NOT NULL', clubId)]);
+    const byMatch = Map.groupBy(played, (b) => b.match_id);
+    return rules.scoreMatches(rows.map((m) => ({ ...shapeMatch(m), ...(byMatch.has(m.id) && { boosts: Object.fromEntries(byMatch.get(m.id).map((b) => [b.player_id, b.kind])) }) })));
+  }
+  /** Bonus d'un joueur cette saison : réserve, et celui qu'il a activé. Un bonus activé qui n'est plus en réserve est ignoré. */
+  const boostsOf = (playerId, scored, armed, dates) => {
+    const season = seasonAt(dates);
+    if (season.over) return { stock: [], armed: null };
+    const stock = rules.boostStock(playerId, scored.filter(inPeriod('season', dates)));
+    const on = armed.find((b) => b.player_id === playerId && b.armed_at >= season.from && stock.includes(b.kind));
+    return { stock, armed: on ? { kind: on.kind, at: on.armed_at } : null };
+  };
+  const armedIn = (clubId) => all('SELECT player_id,kind,armed_at FROM boosts WHERE club_id=? AND match_id IS NULL', clubId);
+  /** Consomme les bonus activés avant ce match, qui vient d'être enregistré. */
+  async function playBoosts(club, matchId) {
+    const armed = await armedIn(club.id);
+    if (!armed.length) return;
+    const scored = await loadMatches(club.id), dates = seasonOf(club), m = scored.find((x) => x.id === matchId), others = scored.filter((x) => x !== m);
+    if (m.halved || !inPeriod('season', dates)(m)) return; // le bonus reste pour le prochain
+    const used = [...m.a, ...m.b].filter((id) => {
+      const on = boostsOf(id, others, armed, dates).armed;
+      return on && on.at <= Date.now() - rules.BOOST_LOCK && Date.parse(parisDay(on.at)) <= rules.midnight(m.played_at);
+    });
+    if (used.length) await batch(used.map((id) => ['UPDATE boosts SET match_id=? WHERE player_id=? AND match_id IS NULL', m.id, id]));
+  }
 
   // Compte les actions par clé. Pour les codes et mots de passe, seuls les échecs comptent :
   // tout un club partage souvent le même wifi.
@@ -280,7 +310,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     return hashPassword(pw);
   };
   const wipeClub = (id) => batch([
-    ...['reactions', 'matches', 'messages', 'sessions', 'players', 'roster', 'resets', 'support'].map((t) => [`DELETE FROM ${t} WHERE club_id=?`, id]),
+    ...['reactions', 'boosts', 'matches', 'messages', 'sessions', 'players', 'roster', 'resets', 'support'].map((t) => [`DELETE FROM ${t} WHERE club_id=?`, id]),
     ['DELETE FROM clubs WHERE id=?', id],
   ]);
 
@@ -579,14 +609,14 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         count: (await one('SELECT COUNT(*) n FROM players WHERE club_id=? AND active=1', club.id)).n,
       };
       if (!session) return base; // les noms et résultats restent dans le club
-      const [matches, players, messages, ages] = await Promise.all([
-        all('SELECT * FROM matches WHERE club_id=?', club.id),
+      const [scored, players, messages, ages, armed] = await Promise.all([
+        loadMatches(club.id),
         all('SELECT * FROM players WHERE club_id=? ORDER BY name COLLATE NOCASE', club.id),
         session.admin ? all('SELECT id,name,contact,body,created_at FROM messages WHERE club_id=? ORDER BY id DESC', club.id) : [],
         all('SELECT licence,category FROM roster WHERE club_id=?', club.id),
+        armedIn(club.id),
       ]);
       const age = new Map(ages.map((r) => [r.licence, minorOf(r.category)]));
-      const scored = rules.scoreMatches(matches.map(shapeMatch));
       const disc = query.get('disc'), dates = seasonOf(club), wanted = inPeriod(query.get('period'), dates);
       const shown = scored.filter((m) => wanted(m) && (!disc || m.disc === disc));
       const season = scored.filter(inPeriod('season', dates)); // les titres ne dépendent pas des filtres
@@ -596,7 +626,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         players: players.map((p) => ({
           id: p.id, name: p.name, gender: p.gender, cote_s: p.cote_s, cote_d: p.cote_d, cote_m: p.cote_m,
           verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, licence: p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
-          stats: rules.playerStats(p.id, shown), season: rules.playerStats(p.id, season).points, medals: medals.get(p.id) || [], badges: rules.playerStats(p.id, scored).badges,
+          stats: rules.playerStats(p.id, shown), season: rules.playerStats(p.id, season).points, medals: medals.get(p.id) || [], boosts: p.active ? boostsOf(p.id, scored, armed, dates) : { stock: [], armed: null }, badges: rules.playerStats(p.id, scored).badges,
         })),
         messages,
       };
@@ -682,13 +712,14 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         ["UPDATE players SET active=0,licence=NULL,ffbad_id=NULL,name='Ancien joueur' WHERE id=?", p.id],
         ["UPDATE matches SET author='Ancien joueur' WHERE club_id=? AND author=?", params[0], p.name],
         ['DELETE FROM reactions WHERE player_id=?', p.id],
+        ['DELETE FROM boosts WHERE player_id=? AND match_id IS NULL', p.id],
       ]);
       return {};
     }],
 
     // Matchs du plus récent au plus ancien, PAGE à la fois. `after` (date.id du dernier reçu) donne la suite ; `id` un seul match.
     ['GET', /^\/api\/clubs\/(\d+)\/matches$/, 'member', async ({ params, query, session }) => {
-      const scored = rules.scoreMatches((await all('SELECT * FROM matches WHERE club_id=?', params[0])).map(shapeMatch)).reverse();
+      const scored = (await loadMatches(params[0])).reverse();
       const dates = seasonOf(await getClub(params[0])), wanted = inPeriod(query.get('period'), dates), player = Number(query.get('player')), disc = query.get('disc'), only = Number(query.get('id'));
       const inScope = only ? scored.filter((m) => m.id === only) : scored.filter((m) => wanted(m) && (!player || m.a.includes(player) || m.b.includes(player)));
       const counts = { S: 0, D: 0, M: 0 };
@@ -706,7 +737,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
 
     // Page « Stats » : la période choisie, et le calendrier des 53 dernières semaines.
     ['GET', /^\/api\/clubs\/(\d+)\/stats$/, 'member', async ({ params, query }) => {
-      const list = rules.scoreMatches((await all('SELECT * FROM matches WHERE club_id=?', params[0])).map((m) => ({ ...shapeMatch(m), women: m.women })));
+      const list = await loadMatches(params[0]);
       const { upset, tight, ...stats } = rules.clubStats(list.filter(inPeriod(query.get('period'), seasonOf(await getClub(params[0])))));
       const brief = (m) => ({ id: m.id, a: m.a, b: m.b, sets: m.sets, winner: m.winner, played_at: m.played_at });
       const today = Date.parse(parisDay(Date.now())), from = periodStart('week') - 52 * 7 * DAY, calendar = {};
@@ -720,19 +751,39 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const { row, updates } = await readMatch(club, body, session);
       const [saved] = await batch([['INSERT INTO matches(disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,cotes,women,club_id,author,session,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         ...row, club.id, author.name, session.token, Date.now()], ...updates]);
-      return { id: Number(saved.lastInsertRowid) };
+      const id = Number(saved.lastInsertRowid);
+      try { await playBoosts(club, id); } catch (e) { console.error('bonus :', e.message); } // le match est enregistré : le bonus reste activé
+      return { id };
+    }],
+
+    // Active un bonus de la réserve pour le prochain match ; `kind` vide l'annule. Après BOOST_LOCK, seul le créateur peut l'enlever.
+    ['POST', /^\/api\/clubs\/(\d+)\/boost$/, 'member', async ({ params, body, session }) => {
+      const key = 'boost:' + session.token;
+      limit(key, 40); hit(key);
+      const club = await getClub(params[0]), dates = seasonOf(club);
+      const me = (await getPlayer(body.me, club.id)) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
+      if (seasonAt(dates).over) fail(400, 'La saison est terminée : les bonus reviennent à la prochaine.');
+      const mine = boostsOf(me.id, await loadMatches(club.id), await armedIn(club.id), dates);
+      if (mine.armed && mine.armed.at <= Date.now() - rules.BOOST_LOCK && !session.admin) fail(403, 'Ce bonus est activé depuis plus de 10 minutes : il sera joué au prochain match.');
+      if (body.kind && !mine.stock.includes(body.kind)) fail(400, 'Ce bonus n’est pas dans la réserve.');
+      await batch([
+        ['DELETE FROM boosts WHERE player_id=? AND match_id IS NULL', me.id],
+        ...(body.kind ? [['INSERT INTO boosts(club_id,player_id,kind,armed_at) VALUES(?,?,?,?)', club.id, me.id, body.kind, Date.now()]] : []),
+      ]);
+      return {};
     }],
 
     ['PATCH', /^\/api\/clubs\/(\d+)\/matches\/(\d+)$/, 'member', async ({ params, body, session }) => {
       const old = await editable(params, session);
       const { row, updates } = await readMatch(await getClub(params[0]), body, session, old);
-      await batch([['UPDATE matches SET disc=?,a1=?,a2=?,b1=?,b2=?,sets=?,target=?,winner=?,prob_a=?,played_at=?,cotes=?,women=? WHERE id=?', ...row, old.id], ...updates]);
+      await batch([['UPDATE matches SET disc=?,a1=?,a2=?,b1=?,b2=?,sets=?,target=?,winner=?,prob_a=?,played_at=?,cotes=?,women=? WHERE id=?', ...row, old.id], ...updates,
+        ['DELETE FROM boosts WHERE match_id=? AND player_id NOT IN (?,?,?,?)', old.id, ...row.slice(1, 5).map((x) => x ?? 0)]]); // le bonus d'un joueur retiré du match lui revient
       return { id: old.id };
     }],
 
     ['DELETE', /^\/api\/clubs\/(\d+)\/matches\/(\d+)$/, 'member', async ({ params, session }) => {
       const { id } = await editable(params, session);
-      await batch([['DELETE FROM reactions WHERE match_id=?', id], ['DELETE FROM matches WHERE id=?', id]]);
+      await batch([['DELETE FROM reactions WHERE match_id=?', id], ['DELETE FROM boosts WHERE match_id=?', id], ['DELETE FROM matches WHERE id=?', id]]);
       return {};
     }],
 

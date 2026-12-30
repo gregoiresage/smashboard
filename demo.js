@@ -28,4 +28,6 @@ for (const [ago, disc, a, b, sets] of M) {
   await exec('INSERT INTO matches(club_id,disc,a1,a2,b1,b2,sets,target,winner,prob_a,author,session,played_at,created_at,women) VALUES(1,?,?,?,?,?,?,21,?,?,?,?,?,?,?)',
     disc, a[0], a[1] ?? null, b[0], b[1] ?? null, JSON.stringify(sets), matchWinner(sets), winProbability(c(a), c(b)), P[a[0] - 1][0], 'demo', now - ago * 864e5, now, matchKind(...[a, b].map((s) => s.map((i) => P[i - 1][1]))).women);
 }
+// Un bonus activé il y a une heure, pour montrer son effet au prochain match.
+await exec("INSERT INTO boosts(club_id,player_id,kind,armed_at) VALUES(1,5,'quitte',?)", now - 36e5);
 server.listen(3210, () => console.log(`Démo : http://localhost:3210/#/rejoindre/${DEMO_CODE}`));
