@@ -1,5 +1,5 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames, BOOSTS, BOOST_LOCK, BOOST_MAX, BOOST_STOCK, pointsOf } from '/scoring.js';
-import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon } from '/art.js';
+import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon, infoIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 import { statsPage, bindStats } from '/stats.js';
 
@@ -356,8 +356,12 @@ function players({ c, body }) {
 function player({ c, me, byId, body, reload }, pid) {
   const p = byId.get(Number(pid));
   if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
-  body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats">${stat('Points', starIcon, p.stats.points)}${stat('Victoires', cupIcon, `${p.stats.won}/${p.stats.played}`)}<i class="br"></i>${[['s', 'simple'], ['d', 'double'], ['m', 'mixte']].map(([d, l]) => stat(`Cote en ${l}`, discIcon(d.toUpperCase()), showCote(p, d))).join('')}</div>
-      <p class="soft small">${Math.max(p.at_s, p.at_d, p.at_m) ? `Cotes ${p.verified ? 'vérifiées' : 'déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Cotes lues au premier match.'} ${p.linked ? `<a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>.` : ''} Points et victoires : période choisie dans le classement.</p></div></div>
+  body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats">${stat('Points', starIcon, p.stats.points)}${stat('Victoires', cupIcon, `${p.stats.won}/${p.stats.played}`)}<i class="br"></i>${[['s', 'simple'], ['d', 'double'], ['m', 'mixte']].map(([d, l]) => stat(`Cote en ${l}`, discIcon(d.toUpperCase()), showCote(p, d))).join('')}</div></div>
+      <button type="button" id="info" aria-label="À propos de ces chiffres" title="À propos de ces chiffres" aria-haspopup="dialog">${infoIcon}</button></div>
+    <dialog class="info" aria-labelledby="info-title"><div class="stack"><h2 id="info-title">Ces chiffres</h2>
+      <ul class="list">${[[starIcon, 'Points', 'Sur la période choisie dans le classement.'], [cupIcon, 'Victoires', 'Matchs gagnés sur matchs joués, sur la même période.'], [discIcon('S') + discIcon('D') + discIcon('M'), 'Cotes en simple, double et mixte', Math.max(p.at_s, p.at_d, p.at_m) ? `${p.verified ? 'Vérifiées' : 'Déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Lues au premier match.']].map(([icon, name, text]) => `<li><span class="icons">${icon}</span><strong>${name}</strong><br><span class="small">${text}</span></li>`).join('')}</ul>
+      ${p.linked ? `<a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : ''}
+      <button type="button" class="primary" autofocus>Fermer</button></div></dialog>
     ${p.active && !c.season.over ? boostCard(p, p === me, c.admin) : ''}
     ${p.medals.length ? `<section class="stack"><h2>${p.medals.length > 1 ? 'Médailles' : 'Médaille'} de saison</h2><ul class="badges">${p.medals.map((m) => `<li class="got">${podiumIcon(m.place)}<span><strong>${PODIUM[m.place]}</strong><span class="small">Saison ${m.season}, ${m.points.toLocaleString('fr-FR')} points</span></span></li>`).join('')}</ul></section>` : ''}
     <section class="stack"><h2>Badges : ${won(p.badges).length} sur ${BADGES.length}</h2>${badgeList(p.badges)}</section>
@@ -375,6 +379,9 @@ function player({ c, me, byId, body, reload }, pid) {
     toast(kind ? `${boost(kind).name} activé ! Vous avez 10 minutes pour changer d’avis.` : 'Bonus remis en réserve.');
     await reload();
   });
+  const info = $('dialog.info', body);
+  onClick('#info', () => info.showModal());
+  info.addEventListener('click', (e) => { if (e.target === info || e.target.closest('button')) info.close(); }); // à côté de la popup, ou « Fermer »
   onClick('#switch', () => { setMe(c.id, null); location.hash = `#/club/${c.id}`; });
   onClick('#del', async () => { if (!confirm(`Retirer ${p.name} ? Ses matchs restent, sans son nom. C’est définitif.`)) return; await api('DELETE', `/clubs/${c.id}/players/${p.id}`); location.hash = `#/club/${c.id}/joueurs`; });
 }
