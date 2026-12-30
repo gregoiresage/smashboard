@@ -258,3 +258,22 @@ export function clubStats(matches) {
     upset: upset && { match: upset, chance }, tight, busiest: best ? { day: best[0], n: best[1] } : null,
   };
 }
+
+/** « Marie Claire LE BIHAN » (MyFFBaD écrit le nom en majuscules) ou « Inès Marchal » -> [prénom, nom]. */
+export function splitName(name) {
+  const words = name.trim().split(/\s+/), caps = words.findIndex((w, i) => i && w.length > 1 && w === w.toUpperCase() && w !== w.toLowerCase());
+  const at = caps < 0 ? 1 : caps;
+  return [words.slice(0, at).join(' '), words.slice(at).join(' ')];
+}
+/** Noms affichés : Map nom complet -> prénom, suivi du début du nom (« Thomas D. ») si le prénom est porté par plusieurs joueurs. */
+export function shortNames(fullNames) {
+  const fold = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const all = [...new Set(fullNames)].map((full) => { const [first, last] = splitName(full); return { full, first, last, key: fold(first), tail: fold(last) }; });
+  return new Map(all.map((p) => {
+    const others = all.filter((o) => o !== p && o.key === p.key && o.tail !== p.tail);
+    if (!others.length || !p.last) return [p.full, p.first];
+    let n = 1;
+    while (n < p.tail.length && others.some((o) => o.tail.startsWith(p.tail.slice(0, n)))) n++; // Thomas Du. et Thomas Da.
+    return [p.full, `${p.first} ${p.last[0].toUpperCase()}${p.last.slice(1, n).toLowerCase()}${n < p.last.length ? '.' : ''}`];
+  }));
+}

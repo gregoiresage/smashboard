@@ -1,4 +1,4 @@
-import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS } from '/scoring.js';
+import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames } from '/scoring.js';
 import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 import { statsPage, bindStats } from '/stats.js';
@@ -13,7 +13,7 @@ const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
 /** Les cotes officielles changent dans la nuit de mercredi à jeudi : une cote plus ancienne est à vérifier. */
 const lastUpdate = () => { const d = new Date(); d.setHours(6, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 3) % 7)); return d > Date.now() ? d - 7 * 864e5 : +d; };
 /** Fiche MyFFBaD du joueur ; la recherche par nom s'il n'est pas relié. */
-const ffbadLink = (p) => (p.licence ? `https://www.myffbad.fr/joueur/${encodeURIComponent(p.licence)}` : `https://www.myffbad.fr/recherche/joueur?${new URLSearchParams({ search: p.name })}`);
+const ffbadLink = (p) => (p.licence ? `https://www.myffbad.fr/joueur/${encodeURIComponent(p.licence)}` : `https://www.myffbad.fr/recherche/joueur?${new URLSearchParams({ search: p.full })}`);
 const niceCode = (c) => c.slice(0, 4) + '-' + c.slice(4);
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
@@ -161,8 +161,17 @@ async function joinLink(code) {
 const view = { period: 'season', disc: '' };
 const TABS = [['', 'Classement'], ['matchs', 'Matchs'], ['joueurs', 'Joueurs'], ['stats', 'Stats'], ['reglages', 'Réglages']];
 
+/** Club et joueurs. On affiche les prénoms (`name`) ; le nom complet reste dans `full`, pour chercher sur MyFFBaD. */
+async function loadClub(id, filter = '') {
+  const c = await api('GET', `/clubs/${id}${filter}`);
+  if (!c.member) return c;
+  const short = shortNames(c.players.filter((p) => p.active).map((p) => p.name));
+  for (const p of c.players) { p.full = p.name; p.name = short.get(p.full) ?? p.full; }
+  c.shortOf = (full) => short.get(full) ?? (full === 'Ancien joueur' ? full : splitName(full)[0]);
+  return c;
+}
 async function club(id, tab = '', arg) {
-  const c = await api('GET', `/clubs/${id}?${new URLSearchParams(view)}`);
+  const c = await loadClub(id, `?${new URLSearchParams(view)}`);
   if (!c.member) return gate(c);
   const byId = new Map(c.players.map((p) => [p.id, p]));
   const watching = c.admin && localStorage.getItem('me' + id) === NOT_PLAYING;
@@ -263,7 +272,7 @@ const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
 const mixedSides = (m, byId) => matchKind(...[m.a, m.b].map((ids) => ids.map((i) => byId.get(i)?.gender))).women !== 0;
 function matchList(ms, c, byId, me) {
   const line = (m, side) => { const win = m.winner === side, ids = side === 'A' ? m.a : m.b, k = side === 'A' ? 0 : 1; return `<span class="faces">${ids.map((i) => mascot(i)).join('')}</span><span class="${win ? 'win' : 'lost'}">${names(ids, byId)}</span><span class="score">${m.sets.map((s) => `<span class="${s[k] > s[1 - k] ? 'win' : 'lost'}">${s[k]}</span>`).join(' ')}</span><span class="gain ${win ? 'win' : ''}" title="Points gagnés">+${m['pts' + side]}</span>`; };
-  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${mixedSides(m, byId) ? `<span class="inter">${discIcon(m.disc === 'S' ? 'M' : 'I')}${DISC[m.disc]} intergenre</span> ` : DISC[m.disc] + ', '}déclaré par ${esc(m.author)}${m.halved ? ', points divisés par deux' : ''}${m.off ? ', <strong>hors saison</strong>' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
+  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${mixedSides(m, byId) ? `<span class="inter">${discIcon(m.disc === 'S' ? 'M' : 'I')}${DISC[m.disc]} intergenre</span> ` : DISC[m.disc] + ', '}déclaré par ${esc(c.shortOf(m.author))}${m.halved ? ', points divisés par deux' : ''}${m.off ? ', <strong>hors saison</strong>' : ''}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
 }
 /**
  * Liste de matchs par jour, avec « Voir plus ». Remplit `box` et renvoie la première réponse du serveur.
@@ -320,7 +329,7 @@ function players({ c, body }) {
   body.innerHTML = `<div class="card"><table><thead><tr><th>Joueur</th><th class="n">Simple</th><th class="n">Double</th><th class="n">Mixte</th><th class="opt">Cotes</th></tr></thead><tbody>
     ${c.players.filter((p) => p.active).map((p) => `<tr><td><a href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id)}${esc(p.name)}</a>${minorTag(p)}</td><td class="n">${showCote(p, 's')}</td><td class="n">${showCote(p, 'd')}</td><td class="n">${showCote(p, 'm')}</td><td class="opt small soft">${Math.max(p.at_s, p.at_d, p.at_m) ? `${p.verified ? 'Vérifiées' : 'Déclarées'} le ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}` : 'Lues au premier match'}</td></tr>`).join('')}</tbody></table></div>
     <section class="card stack" id="find"><h2>Ajouter un joueur</h2>${finder(c, 'Ajouter')}</section>`;
-  bindFinder(c, async (p) => { const r = await addFromFfbad(c.id, p); toast(`${r.name} est dans la liste.`); route(); });
+  bindFinder(c, async (p) => { const r = await addFromFfbad(c.id, p); toast(`${splitName(r.name)[0]} est dans la liste.`); route(); });
 }
 
 function player({ c, me, byId, body, reload }, pid) {
@@ -331,7 +340,7 @@ function player({ c, me, byId, body, reload }, pid) {
     ${p.medals.length ? `<section class="stack"><h2>${p.medals.length > 1 ? 'Médailles' : 'Médaille'} de saison</h2><ul class="badges">${p.medals.map((m) => `<li class="got">${podiumIcon(m.place)}<span><strong>${PODIUM[m.place]}</strong><span class="small">Saison ${m.season}, ${m.points.toLocaleString('fr-FR')} points</span></span></li>`).join('')}</ul></section>` : ''}
     <section class="stack"><h2>Badges : ${won(p.badges).length} sur ${BADGES.length}</h2>${badgeList(p.badges)}</section>
     <section class="stack"><h2>Derniers matchs</h2><div id="feed" class="stack"><p class="soft">Chargement des matchs…</p></div></section>
-    ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.name)}</section>` : ''}
+    ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.full)}</section>` : ''}
     ${p.active && c.admin ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
     <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
   if ($('#find')) bindFinder(c, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); }, { link: true });
@@ -457,7 +466,7 @@ async function matchForm({ c, me, byId, body }, mid) {
 
 /** Écran de fin de match : vainqueurs, points et badges gagnés à l'instant. */
 async function celebrate(before, matchId, meId) {
-  const [c, m] = await Promise.all([api('GET', `/clubs/${before.id}`), oneMatch(before.id, matchId)]);
+  const [c, m] = await Promise.all([loadClub(before.id), oneMatch(before.id, matchId)]);
   if (!m) { toast('Match enregistré.'); return; }
   const byId = new Map(c.players.map((p) => [p.id, p])), side = m.winner, winners = side === 'A' ? m.a : m.b;
   const chance = side === 'A' ? m.prob_a : 1 - m.prob_a, mine = [...m.a, ...m.b].includes(meId), won = winners.includes(meId);
@@ -553,7 +562,7 @@ function infos() {
       <p>Si le créateur a indiqué le code FFBaD du club, le site garde aussi la liste de ses joueurs publiée sur MyFFBaD (nom, sexe, licence, classement, catégorie d’âge), pour pouvoir les ajouter. Elle est visible par toute personne qui a le code du club, sans les licences. La catégorie d’âge sert à signaler les mineurs et à empêcher leur ajout. Cette liste est effacée si le club est supprimé.</p>
       <p>Les noms, sexes, licences et cotes peuvent être lus sur les pages publiques de <a href="https://www.myffbad.fr" target="_blank" rel="noopener">MyFFBaD</a> : à la création du club, quand le créateur resynchronise la liste, quand on ajoute un joueur, puis quand il joue un match. Le site ne reprend ni les e-mails, ni les téléphones, ni les photos.</p>
       <p>Elles servent uniquement à faire fonctionner le leaderboard du club. Le site ne contient ni publicité ni mesure d’audience.</p></section>
-    <section class="card stack"><h2>Qui les voit</h2><p>Les noms, cotes et résultats des joueurs ajoutés sont visibles par toute personne qui a le code du club. Le numéro de licence n’est pas affiché, mais il figure dans l’adresse du lien vers la fiche MyFFBaD du joueur. Un membre peut partager une image du podium, avec le nom et les points des trois premiers : elle est créée sur son appareil, et le site n’en garde pas de copie. Les messages ne sont affichés qu’au créateur. Les demandes de mot de passe perdu ne sont affichées qu’à l’éditeur du site. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site voit la liste des clubs, peut réinitialiser l’accès créateur d’un club ou supprimer un club, et a un accès technique à la base.</p>
+    <section class="card stack"><h2>Qui les voit</h2><p>Les noms, cotes et résultats des joueurs ajoutés sont visibles par toute personne qui a le code du club. Le numéro de licence n’est pas affiché, mais il figure dans l’adresse du lien vers la fiche MyFFBaD du joueur. Un membre peut partager une image du podium, avec le prénom et les points des trois premiers : elle est créée sur son appareil, et le site n’en garde pas de copie. Les messages ne sont affichés qu’au créateur. Les demandes de mot de passe perdu ne sont affichées qu’à l’éditeur du site. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site voit la liste des clubs, peut réinitialiser l’accès créateur d’un club ou supprimer un club, et a un accès technique à la base.</p>
       <p>Render et Turso traitent ces données pour héberger le site. Ce sont des sociétés étrangères : des données peuvent être traitées hors de l’Union européenne.</p></section>
     <section class="card stack"><h2>Durée et suppression</h2><p>Les données restent jusqu’à leur suppression. Un joueur, ou ses parents s’il est mineur, peut demander au créateur du club de le consulter, le corriger ou le retirer : son nom et sa licence sont alors effacés, et ses matchs restent sous « Ancien joueur ».</p>
       <p>Pour écrire au créateur sans avoir le code, ouvrez la page du club depuis la recherche. Le créateur peut aussi supprimer le club et toutes ses données dans les réglages. Une sauvegarde technique peut subsister environ un jour.</p>

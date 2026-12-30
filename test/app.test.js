@@ -76,6 +76,14 @@ test('3e match identique en 7 jours : points divisés par deux', () => {
   assert.deepEqual(r.scoreMatches([m(1), m(2), m(3)]).map((x) => x.ptsA), [30, 30, 15]);
 });
 
+test('prénoms affichés', () => {
+  const short = (...names) => [...r.shortNames(names).values()];
+  assert.deepEqual(short('Zoé TEST', 'Marie Claire LE BIHAN', 'Inès Marchal', 'Jean-Luc DUPONT', 'Léo'), ['Zoé', 'Marie Claire', 'Inès', 'Jean-Luc', 'Léo']);
+  assert.deepEqual(short('Thomas DUPONT', 'thomas Martin', 'Léa ROUX', 'Lea BLANC'), ['Thomas D.', 'thomas M.', 'Léa R.', 'Lea B.']);
+  assert.deepEqual(short('Thomas DURAND', 'Thomas DAVID', 'Thomas DU'), ['Thomas Dur.', 'Thomas Da.', 'Thomas Du'], 'même initiale');
+  assert.deepEqual(short('Thomas ROUX', 'Thomas ROUX', 'Thomas'), ['Thomas R.', 'Thomas']);
+});
+
 test('statistiques du club', () => {
   const day = Date.parse('2026-12-28'); // un lundi
   const g = (id, disc, a, b, sets, winner, prob_a, ago = 0, women = 0) => ({ id, disc, a, b, sets, winner, prob_a, women, played_at: day - ago * 864e5 });
