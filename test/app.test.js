@@ -99,13 +99,17 @@ test('parcours complet', async (t) => {
       return { status: res.status, ...(await res.json()) };
     };
   };
-  const insert = async (clubId, name, gender) => Number((await db.execute({ sql: 'INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,400,400,400,0,0)', args: [clubId, name, gender] })).lastInsertRowid);
-  const race = await Promise.all([device(), device()].map((d) => d('POST', '/clubs', { ffbad_code: 'JUM29', player: 'Jo', gender: 'H', password: 'motdepasse-test' })));
+  const insert = async (clubId, name, gender, cote) => Number((await db.execute({ sql: 'INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,?,?,?)', args: [clubId, name, gender, ...Array(3).fill(cote || 400), cote ? 1 : 0, cote ? Date.now() : 0] })).lastInsertRowid);
+  const race = await Promise.all([device(), device()].map((d) => d('POST', '/clubs', { ffbad_code: 'JUM29', password: 'motdepasse-test' })));
   assert.deepEqual(race.map((r) => r.status).sort(), [200, 409], 'créations simultanées');
+  await insert(race.find((r) => r.id).id, 'Jo', 'H');
 
   const owner = device(), ana = device(), bob = device(), stranger = device();
-  const form = { ffbad_code: 'BAD29', player: 'Léa', gender: 'F', cote_s: 1000, password: 'motdepasse-test' };
-  const { id, player_id: lea } = await owner('POST', '/clubs', form);
+  const form = { ffbad_code: 'BAD29', password: 'motdepasse-test' };
+  const { id } = await owner('POST', '/clubs', form);
+  assert.deepEqual((await owner('GET', `/clubs/${id}`)).players, [], 'le créateur choisit son nom ensuite');
+  assert.equal((await stranger('POST', '/clubs', { ffbad_code: 'BAD29', password: 'court' })).status, 400);
+  const lea = await insert(id, 'Léa', 'F', 1000);
   // ce club sert ensuite de club ancien, créé sans code FFBaD : on attend la fin du chargement de sa liste, puis on l'enlève
   for (let i = 0; i < 100 && !(await db.execute(`SELECT roster_at FROM clubs WHERE id=${id}`)).rows[0].roster_at; i++) await new Promise((ok) => setTimeout(ok, 10));
   await db.batch([`UPDATE clubs SET ffbad_code=NULL,ffbad_num=NULL,roster_at=NULL WHERE id=${id}`, `DELETE FROM roster WHERE club_id=${id}`], 'write');
@@ -124,13 +128,14 @@ test('parcours complet', async (t) => {
   assert.equal((await stranger('POST', '/clubs', { ...form, ffbad_code: 'ZZZ99' })).status, 404, 'code inconnu');
   const hit = await stranger('GET', '/search?q=quimper');
   assert.deepEqual([hit.source, hit.results[0].ffbad_code, hit.results[0].club_id], ['ffbad', 'TST29', null]);
-  const quimper = await device()('POST', '/clubs', { ffbad_code: 'TST29', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
+  const quimper = await device()('POST', '/clubs', { ffbad_code: 'TST29', password: 'motdepasse-test' });
   assert.equal(quimper.status, 200);
   assert.equal((await stranger('GET', '/search?q=quimper')).results[0].club_id, quimper.id);
 
   // joueurs et cotes depuis MyFFBaD
   const yann = device();
-  const q2 = await yann('POST', '/clubs', { ffbad_code: 'ROB56', player: 'Yann', gender: 'H', password: 'motdepasse-test' });
+  const q2 = await yann('POST', '/clubs', { ffbad_code: 'ROB56', password: 'motdepasse-test' });
+  q2.player_id = await insert(q2.id, 'Yann', 'H', 400);
   const at = `/clubs/${q2.id}`;
   assert.equal((await stranger('GET', at + '/ffbad/roster')).status, 401);
   // ancienne fiche sans licence : reliée toute seule, sans tenir compte des accents ni de l'ordre
@@ -491,8 +496,8 @@ test('super admin et mot de passe perdu', async (t) => {
 
   const { db, device } = await start('super-mot-de-passe');
   const [owner, thief, boss, visitor] = [device(), device(), device(), device()];
-  const { id } = await owner('POST', '/clubs', { ffbad_code: 'AAA29', player: 'Léa', gender: 'F', password: 'premier-mot' });
-  const { id: other } = await thief('POST', '/clubs', { ffbad_code: 'BBB29', player: 'Tom', gender: 'H', password: 'autre-mot-de-passe' });
+  const { id } = await owner('POST', '/clubs', { ffbad_code: 'AAA29', password: 'premier-mot' });
+  const { id: other } = await thief('POST', '/clubs', { ffbad_code: 'BBB29', password: 'autre-mot-de-passe' });
 
   // changement par le créateur
   assert.equal((await owner('POST', `/clubs/${id}/password`, { current: 'faux', password: 'deuxieme-mot' })).status, 401);

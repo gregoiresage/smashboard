@@ -38,6 +38,7 @@ function badgeList(badges) {
 const badgeRules = () => `<ul class="badges">${BADGES.map((b) => `<li class="got">${badgeIcon(b.id)}<span><strong>${b.name}</strong><span class="small">${b.tiers ? `${howOf(b, b.tiers.join(' / '))}` : b.how}</span></span></li>`).join('')}</ul>`;
 
 const meIn = (id) => Number(localStorage.getItem('me' + id)) || null;
+const NOT_PLAYING = 'aucun'; // le créateur gère le club sans jouer
 const setMe = (id, p) => (p ? localStorage.setItem('me' + id, p) : localStorage.removeItem('me' + id));
 
 async function api(method, path, body) {
@@ -69,15 +70,10 @@ const onClick = (sel, fn) => $$(sel).forEach((b) => b.addEventListener('click', 
 }));
 
 const genderField = (p = {}) => `<label>Tableau<select name="gender" required><option value="">Choisir</option><option value="F" ${p.gender === 'F' ? 'selected' : ''}>Femme</option><option value="H" ${p.gender === 'H' ? 'selected' : ''}>Homme</option></select></label>`;
-const cotesFields = (p = {}) => `
+const cotesFields = (p) => `
   ${genderField(p)}
   <div class="grid3">${['s', 'd', 'm'].map((k) => `<label>${DISC[k.toUpperCase()]}<input name="cote_${k}" type="number" inputmode="numeric" min="400" max="4000" placeholder="400" value="${esc(p['cote_' + k])}"></label>`).join('')}</div>
-  <p class="soft small">${p.name ? 'Ses' : 'Les'} cotes figurent sur <a data-find href="${esc(p.name ? ffbadLink(p) : 'https://www.myffbad.fr/recherche/joueur')}" target="_blank" rel="noopener">MyFFBaD</a>. Une case vide prend la cote la plus basse, ou 400 s’il n’y en a aucune.</p>`;
-// Pendant la saisie d'un nom, le lien MyFFBaD du formulaire cherche ce nom.
-main.addEventListener('input', (e) => {
-  const a = /^(name|player)$/.test(e.target.name) && e.target.form && $('[data-find]', e.target.form);
-  if (a) a.href = ffbadLink({ name: e.target.value.trim() });
-});
+  <p class="soft small">Ses cotes figurent sur <a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener">MyFFBaD</a>. Une case vide prend la cote la plus basse, ou 400 s’il n’y en a aucune.</p>`;
 
 const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const seriesOf = (p) => esc(p.series.map((s) => s || 'NC').join(' / '));
@@ -145,14 +141,12 @@ function create() {
   if (!draft) { location.replace('#/'); return; }
   main.innerHTML = `<form class="card stack"><h1>Créer le leaderboard</h1>
     <p><strong>${esc(draft.name)}</strong>, ${esc(draft.postcode)} ${esc(draft.city)}</p>
-    <h2>Vous</h2><label>Prénom et nom<input name="player" required minlength="2" maxlength="60" autocomplete="name"></label>${cotesFields()}
-    <h2>Accès créateur</h2><label>Mot de passe<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum. Il ouvre les réglages du club sur un autre appareil. Notez-le : en cas de perte, il faut écrire au responsable du site.</small></label>
+    <label>Mot de passe créateur<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum. Il ouvre les réglages du club sur un autre appareil. Notez-le : en cas de perte, il faut écrire au responsable du site.</small></label>
     <p class="error" role="alert"></p><button class="primary">Créer le leaderboard</button></form>`;
   onSubmit($('form'), async (f) => {
     try {
       const r = await api('POST', '/clubs', { ...f, ffbad_code: draft.ffbad_code });
-      setMe(r.id, r.player_id);
-      location.hash = `#/club/${r.id}/reglages`;
+      location.hash = `#/club/${r.id}/moi`;
     } catch (e) { if (e.club_id) { location.hash = `#/club/${e.club_id}`; toast(e.message); } else throw e; }
   });
 }
@@ -170,12 +164,13 @@ async function club(id, tab = '', arg) {
   const c = await api('GET', `/clubs/${id}?${new URLSearchParams(view)}`);
   if (!c.member) return gate(c);
   const byId = new Map(c.players.map((p) => [p.id, p]));
-  if (!byId.get(meIn(id))?.active) setMe(id, null);
+  const watching = c.admin && localStorage.getItem('me' + id) === NOT_PLAYING;
+  if (!watching && !byId.get(meIn(id))?.active) setMe(id, null);
   const me = byId.get(meIn(id));
-  if (!me && tab !== 'reglages') return whoAmI(c);
+  if (tab === 'moi' || (!me && !watching && tab !== 'reglages')) return whoAmI(c, tab === 'moi');
   $('#nav').innerHTML = me ? `<a href="#/club/${id}/joueur/${me.id}">${esc(me.name)}${mascot(me.id)}</a>` : '';
   main.innerHTML = `<div class="row between"><div><h1>${esc(c.name)}</h1><p class="soft">${esc(c.city)}, ${plural(c.count, 'joueur')}</p></div>
-      ${tab === 'match' ? '' : `<a class="btn primary declare" href="#/club/${id}/match">Déclarer un match</a>`}</div>
+      ${tab === 'match' ? '' : me ? `<a class="btn primary declare" href="#/club/${id}/match">Déclarer un match</a>` : `<a class="btn declare" href="#/club/${id}/moi">Choisir mon nom</a>`}</div>
     <nav class="tabs" aria-label="Club">${TABS.map(([t, l]) => `<a href="#/club/${id}${t && '/' + t}" ${t === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav><div id="body" class="stack"></div>`;
   const ctx = { c, me, byId, body: $('#body'), reload: () => club(id, tab, arg) };
   await ({ '': board, matchs: matches, joueurs: players, joueur: player, match: matchForm, reglages: settings }[tab] || board)(ctx, arg);
@@ -198,13 +193,16 @@ const lostForm = `<details class="lost"><summary>J’ai perdu mon mot de passe</
 const bindLost = (c) => { if ($('#lost')) onSubmit($('#lost'), async (f) => { await api('POST', `/clubs/${c.id}/lost`, f); $('#lost').innerHTML = '<p><strong>Demande envoyée.</strong> Le responsable du site vous répondra au contact indiqué.</p>'; }); };
 const adminFields = '<label>Mot de passe créateur<input name="password" type="password" required autocomplete="current-password"></label><p class="error" role="alert"></p><button>Ouvrir l’accès créateur</button>';
 
-function whoAmI(c) {
-  const list = c.players.filter((p) => p.active);
+function whoAmI(c, leave) {
+  const list = c.players.filter((p) => p.active), fresh = c.admin && !list.length; // club tout neuf : ensuite, on partage le code
+  const go = () => { if (leave || fresh) location.hash = `#/club/${c.id}${fresh ? '/reglages' : ''}`; else route(); };
   main.innerHTML = `<div class="stack"><h1>C’est qui, la future légende ?</h1><p class="soft">${esc(c.name)}. Cet appareil s’en souviendra.</p></div>
-    <div class="grid2"><form id="pick" class="card stack"><h2>Je suis déjà dans la liste</h2><label>Mon nom<select name="p" required><option value="">Choisir</option>${list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="primary">C’est moi</button></form>
-    <div class="card stack"><div class="stack" id="find"><h2>Je n’y suis pas</h2>${finder(c, 'C’est moi')}</div></div></div>`;
-  bindFinder(c, async (p) => { const { id } = await addFromFfbad(c.id, p); setMe(c.id, id); route(); }, { known: true });
-  onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); route(); });
+    <div class="${list.length ? 'grid2' : 'stack'}">${list.length ? `<form id="pick" class="card stack"><h2>Je suis déjà dans la liste</h2><label>Mon nom<select name="p" required><option value="">Choisir</option>${list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="primary">C’est moi</button></form>` : ''}
+    <div class="card stack"><div class="stack" id="find"><h2>${list.length ? 'Je n’y suis pas' : 'Trouvez votre nom'}</h2>${finder(c, 'C’est moi')}</div></div></div>
+    ${c.admin ? '<div class="row"><button id="watch">Je ne joue pas, je gère le club</button></div>' : ''}`;
+  bindFinder(c, async (p) => { const { id } = await addFromFfbad(c.id, p); setMe(c.id, id); go(); }, { known: true });
+  if (list.length) onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); go(); });
+  onClick('#watch', () => { setMe(c.id, NOT_PLAYING); go(); });
 }
 
 /** Nom daté de la période choisie, pour une image qu'on regardera plus tard : « Semaine du 28 décembre 2026 ». */
@@ -243,8 +241,8 @@ function board({ c, me, body, reload }) {
 function reactions(m, me, byId, open) {
   const by = (k) => m.reactions.filter((r) => r[1] === k).map((r) => r[0]), mine = m.reactions.find((r) => r[0] === me?.id)?.[1];
   const got = REACTIONS.filter(([k]) => by(k).length), who = (k) => by(k).map((i) => esc(byId.get(i).name)).join(', ');
-  const chip = ([k, icon, label]) => `<button type="button" data-react="${k}" aria-pressed="${k === mine}" title="${who(k)}" aria-label="${label}, ${by(k).length}">${icon} ${by(k).length}</button>`;
-  return `${got.map(chip).join('')}<button type="button" data-open aria-expanded="${open}">${open ? 'Fermer' : mine ? 'Changer' : 'Réagir'}</button>
+  const chip = ([k, icon, label]) => `<button type="button" ${me ? '' : 'disabled'} data-react="${k}" aria-pressed="${k === mine}" title="${who(k)}" aria-label="${label}, ${by(k).length}">${icon} ${by(k).length}</button>`;
+  return `${got.map(chip).join('')}${me ? `<button type="button" data-open aria-expanded="${open}">${open ? 'Fermer' : mine ? 'Changer' : 'Réagir'}</button>` : ''}
     ${open ? `<div class="palette" role="group" aria-label="Choisir une réaction">${REACTIONS.map(([k, icon, label]) => `<button type="button" data-react="${k}" aria-pressed="${k === mine}" title="${label}" aria-label="${label}">${icon}</button>`).join('')}</div>${got.length ? `<p class="small soft">${got.map(([k, icon]) => `${icon} ${who(k)}`).join('<br>')}</p>` : ''}` : ''}`;
 }
 function bindReactions({ c, me, byId, body, matches }) {
@@ -337,7 +335,7 @@ const oneMatch = async (clubId, id) => (await api('GET', `/clubs/${clubId}/match
 async function matchForm({ c, me, byId, body }, mid) {
   const found = /^\d+$/.test(mid) ? await oneMatch(c.id, mid) : null, old = found?.canEdit ? found : null;
   if (mid && !old) { body.innerHTML = '<p>Ce match n’est pas modifiable depuis cet appareil.</p>'; return; }
-  if (!me) { body.innerHTML = `<p>Choisissez d’abord <a href="#/club/${c.id}">votre nom</a>.</p>`; return; }
+  if (!me && !old) { body.innerHTML = `<p>Choisissez d’abord <a href="#/club/${c.id}/moi">votre nom</a>.</p>`; return; }
   let pairs = old?.a.length === 2, disc = old?.disc || 'S', women = 0, ready = true; // `ready` : assez de joueurs choisis pour connaître la discipline
   const detect = () => {
     const [a, b] = ['a', 'b'].map((s) => ids(s).map((i) => byId.get(i).gender));
@@ -438,7 +436,7 @@ async function matchForm({ c, me, byId, body }, mid) {
   onSubmit($('form', body), async (f) => {
     const sets = (third.hidden ? [0, 1] : [0, 1, 2]).map((i) => [0, 1].map((s) => (f[`s${i}${s}`] === '' ? null : Number(f[`s${i}${s}`]))));
     if (reading.size) { await Promise.all(reading.values()); if (!$('form', body).reportValidity()) return; }
-    const saved = await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me.id, a: ids('a'), b: ids('b'), sets, played_at: f.played_at,
+    const saved = await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me?.id, a: ids('a'), b: ids('b'), sets, played_at: f.played_at,
       cotes: Object.fromEntries([...ids('a'), ...ids('b')].filter((i) => typed[key(i)] != null).map((i) => [i, typed[key(i)]])) });
     location.hash = `#/club/${c.id}/matchs`;
     if (old) toast('Match corrigé.'); else await celebrate(c, saved.id, me.id);

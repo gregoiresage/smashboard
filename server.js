@@ -194,10 +194,6 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
 
   const getClub = async (id) => (await one('SELECT * FROM clubs WHERE id=?', id)) || fail(404, 'Ce club n’a pas de leaderboard.');
   const getPlayer = (id, clubId) => one('SELECT * FROM players WHERE id=? AND club_id=? AND active=1', Number(id) || 0, clubId);
-  /** Fiche du créateur du club. Les autres joueurs viennent toujours de la liste MyFFBaD du club. */
-  const addPlayer = (clubId, name, p) =>
-    ['INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,?,?,?,?,?,?)',
-      clubId, name, p.gender, p.s, p.d, p.m, 1, Date.now()];
   /** Lit les cotes officielles d'un joueur et renvoie la requête qui met sa fiche à jour. */
   async function officialUpdate(playerId, ref) {
     const r = await ffbad.ranking(ref);
@@ -209,7 +205,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   }
   const offline = (e) => { if (e.status) throw e; console.error('joueurs :', e.message); fail(502, 'MyFFBaD ne répond pas. Réessayez dans quelques minutes.'); };
   const nameKey = (n) => n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ');
-  /** Relie les fiches sans licence (créateur du club, anciennes fiches) dont le nom désigne une seule personne de la liste du club : la licence n'est jamais saisie. */
+  /** Relie les anciennes fiches sans licence dont le nom désigne une seule personne de la liste du club : la licence n'est jamais saisie. */
   async function linkByName(clubId) {
     const [players, list] = await Promise.all([
       all('SELECT id,name,licence FROM players WHERE club_id=? AND active=1', clubId),
@@ -386,8 +382,6 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
 
     ['POST', /^\/api\/clubs$/, null, async ({ body, res, ip }) => {
       limit('create:' + ip, 10);
-      const playerName = str(body.player, 'Votre nom', 60, 2);
-      const me = profile(body);
       const ffbadCode = ffbadCodeOf(body.ffbad_code) || fail(400, 'Choisissez votre club dans les résultats de la recherche.');
       let list;
       try { list = await ffbad.searchClubs(ffbadCode); } catch { fail(502, 'MyFFBaD ne répond pas. Réessayez dans quelques minutes.'); }
@@ -400,22 +394,17 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       if (existing) refuse(existing);
       hit('create:' + ip);
       const code = newCode();
-      const [sql, , ...args] = addPlayer(null, playerName, me);
-      let r;
+      let id;
       try {
-        r = await batch([
-          ['INSERT INTO clubs(name,city,postcode,key,code,admin_pass,created_at,ffbad_code,ffbad_num) VALUES(?,?,?,?,?,?,?,?,?)', info.name, info.city, info.postcode, key, code, pass, Date.now(), ffbadCode, info.ffbad_id ?? null],
-          [sql.replace('VALUES(?', 'VALUES((SELECT id FROM clubs WHERE code=?)'), code, ...args],
-        ]);
+        id = await run('INSERT INTO clubs(name,city,postcode,key,code,admin_pass,created_at,ffbad_code,ffbad_num) VALUES(?,?,?,?,?,?,?,?,?)', info.name, info.city, info.postcode, key, code, pass, Date.now(), ffbadCode, info.ffbad_id ?? null);
       } catch (e) {
         const twin = await findClub(); // créé au même instant par quelqu'un d'autre
         if (twin) refuse(twin);
         throw e;
       }
-      const id = Number(r[0].lastInsertRowid);
       await openSession(id, true, res);
       preload(id);
-      return { id, player_id: Number(r[1].lastInsertRowid) };
+      return { id }; // le créateur choisit ensuite son nom dans la liste du club, comme tout le monde
     }],
 
     ['POST', /^\/api\/join$/, null, async ({ body, req, res, ip }) => {
