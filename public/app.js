@@ -121,7 +121,7 @@ async function home() {
       <form id="join" class="card stack"><h2>J’ai le code du club</h2>
         <label>Code<input class="code" name="code" required autocomplete="off" autocapitalize="characters" placeholder="ABCD-2345"></label>
         <p class="error" role="alert"></p><button class="primary">Entrer sur le court</button></form>
-      <form id="search" class="card stack"><h2>Trouver ou créer mon club</h2>
+      <form id="search" class="card stack"><h2>Trouver mon club</h2>
         <label>Nom du club ou ville<input name="q" required minlength="2" type="search"></label>
         <p class="error" role="alert"></p><button>Rechercher</button></form>
     </div><section id="results" aria-live="polite"></section>`;
