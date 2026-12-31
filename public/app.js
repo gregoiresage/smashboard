@@ -274,7 +274,9 @@ const mateOptions = (c, not) => `<option value="">À trouver</option>${c.players
 function duelList(ctx, wanted = () => true) {
   const { c, me, byId } = ctx, today = Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' }));
   const list = c.duels.filter((d) => wanted(d) && me && (d.from === me.id || (d.to === me.id && d.answer !== 'no'))).sort((x, y) => x.until - y.until);
-  const side = (d, id, mate) => `<a href="#/club/${c.id}/joueur/${id}">${esc(byId.get(id).name)}</a>${d.pairs ? ` et ${mate ? esc(byId.get(mate).name) : '?'}`.replace(' et ?', '\u00a0et\u00a0?') : ''}`;
+  const link = (id) => `<a href="#/club/${c.id}/joueur/${id}">${esc(byId.get(id).name)}</a>`, mateName = (id) => (id ? ` et ${esc(byId.get(id).name)}` : '\u00a0et\u00a0?');
+  // à 2 contre 2, les équipes vues de mon côté ; « ? » : partenaire à trouver
+  const teams = (d) => { const sent = d.from === me.id; return `<br><span class="small">Toi${mateName(sent ? d.mate : d.toMate)} contre ${esc(byId.get(sent ? d.to : d.from).name)}${mateName(sent ? d.toMate : d.mate)}</span>`; };
   const item = (d) => {
     const days = Math.round((d.until - today) / 864e5), left = days > 1 ? `encore ${days} jours` : days ? 'jusqu’à demain' : 'dernier jour';
     const state = d.answer === 'yes' ? ', <strong>défi accepté</strong>' : d.answer === 'no' ? `, <strong>${esc(byId.get(d.to).name)} a répondu « pas cette fois »</strong>` : '';
@@ -283,7 +285,7 @@ function duelList(ctx, wanted = () => true) {
       ...((d.from === me.id ? d.answer !== 'no' : d.answer === 'yes') ? [`<a class="btn" href="#/club/${c.id}/match/defi${d.id}">Déclarer le match</a>`] : []),
       ...(d.from === me.id ? [`<button type="button" data-duel="${d.id}" data-do="cancel" class="x" aria-label="Annuler le défi" title="Annuler le défi">${crossIcon}</button>`] : []),
     ];
-    return `<li class="duel"><span class="faces">${mascot(d.from)}${mascot(d.to)}</span><div class="stack"><p><strong>${side(d, d.from, d.mate)}</strong> ${d.pairs ? 'défient' : 'défie'} <strong>${side(d, d.to, d.toMate)}</strong><br><span class="small soft">${d.pairs ? '2 contre 2' : '1 contre 1'}, ${left}${state}</span></p>
+    return `<li class="duel"><span class="faces">${mascot(d.from)}${mascot(d.to)}</span><div class="stack"><p><strong>${d.from === me.id ? `Tu as défié ${link(d.to)}` : `${link(d.from)} te défie`}</strong>${d.pairs ? teams(d) : ''}<br><span class="small soft">${d.pairs ? '2 contre 2' : '1 contre 1'}, ${left}${state}</span></p>
       ${d.to === me.id && !d.answer && d.pairs ? `<label class="small">Mon partenaire<select data-mate="${d.id}">${mateOptions(c, [d.from, d.to, d.mate])}</select></label>` : ''}${buttons.length ? `<div class="row">${buttons.join('')}</div>` : ''}</div></li>`;
   };
   return list.length ? `<ul class="list">${list.map(item).join('')}</ul>` : '';
