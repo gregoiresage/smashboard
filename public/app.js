@@ -1,4 +1,4 @@
-import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames, BOOSTS, BOOST_LOCK, BOOST_MAX, BOOST_STOCK, pointsOf, DUEL_DAYS, DUEL_MAX } from '/scoring.js';
+import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames, BOOSTS, BOOST_LOCK, BOOST_MAX, BOOST_STOCK, pointsOf, DUEL_DAYS, DUEL_MAX, CROWN_DAYS } from '/scoring.js';
 import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon, infoIcon, crossIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 import { statsPage, bindStats } from '/stats.js';
@@ -167,6 +167,7 @@ async function loadClub(id, filter = '') {
   if (!c.member) return c;
   const short = shortNames(c.players.filter((p) => p.active).map((p) => p.name));
   for (const p of c.players) { p.full = p.name; p.name = short.get(p.full) ?? p.full; }
+  for (const p of c.players) p.king = p.id === c.king?.id;
   c.shortOf = (full) => short.get(full) ?? (full === 'Ancien joueur' ? full : splitName(full)[0]);
   return c;
 }
@@ -233,8 +234,11 @@ const filters = (c) => `<div class="row between">${periods()}${seg('disc', [['',
 
 /** Chiffre de la fiche d'un joueur : l'icône remplace le libellé, qui reste au survol et pour les lecteurs d'écran. */
 const stat = (label, icon, value) => `<span title="${label}"><b>${value}</b><span role="img" aria-label="${label}">${icon}</span></span>`;
+/** « de Maï », « d’Awa ». */
+const of = (name) => (/^[aeiou]/.test(plain(name)) ? 'd’' : 'de ') + esc(name);
 const boost = (id) => BOOSTS.find((b) => b.id === id);
-const armedIcon = (p) => { const b = p.boosts?.armed && boost(p.boosts.armed.kind); return b ? ` <span role="img" aria-label="${b.name} activé" title="${b.name} activé">${b.icon}</span>` : ''; };
+/** Ce qui se voit à côté du nom : la couronne du terrain et le bonus activé. */
+const armedIcon = (p) => { const b = p.boosts?.armed && boost(p.boosts.armed.kind), title = p.gender === 'F' ? 'Reine du terrain' : 'Roi du terrain'; return (p.king ? ` <span role="img" aria-label="${title}" title="${title}">👑</span>` : '') + (b ? ` <span role="img" aria-label="${b.name} activé" title="${b.name} activé">${b.icon}</span>` : ''); };
 const hour = (t) => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 /** Bonus d'un joueur, sur sa fiche. Lui seul voit les boutons ; le créateur du club peut annuler. */
 function boostCard(p, mine, admin) {
@@ -250,7 +254,7 @@ function boostCard(p, mine, admin) {
     <details ${stock.length ? '' : 'open'}><summary>Comment en gagner ?</summary><ul class="list boosts">${BOOSTS.map((b) => `<li class="row"><span class="emoji">${b.icon}</span><span class="what"><strong>${b.gain}</strong><br><span class="small">${b.name}. ${b.effect}</span></span></li>`).join('')}</ul></details></section>`;
 }
 /** Effet des bonus joués dans un match, une ligne par joueur. */
-const boostLines = (m, byId) => Object.entries(m.extra || {}).map(([id, extra]) => { const b = boost(m.boosts[id]), pts = pointsOf(m, Number(id)); return `<span class="played">${b.icon} ${b.name} de ${esc(byId.get(Number(id)).name)} : ${extra ? `+${pts} au lieu de +${pts - extra}` : 'sans effet cette fois'}</span>`; }).join('');
+const boostLines = (m, byId) => Object.entries(m.extra || {}).map(([id, extra]) => { const b = boost(m.boosts[id]), pts = pointsOf(m, Number(id)); return `<span class="played">${b.icon} ${b.name} ${of(byId.get(Number(id)).name)} : ${extra ? `+${pts} au lieu de +${pts - extra}` : 'sans effet cette fois'}</span>`; }).join('');
 
 /** Bouton ⓘ d'une carte et la popup qu'il ouvre : rows = [[icône, titre, texte]]. */
 const infoButton = (id, label) => `<button type="button" class="infobtn" data-info="${id}" aria-label="${label}" title="${label}" aria-haspopup="dialog">${infoIcon}</button>`;
@@ -325,22 +329,37 @@ function bindDefy({ c, me, reload }, p) {
 }
 const duelLine = (m, byId) => (m.duels || []).map((d) => `<span class="played">⚔️ Défi relevé : ${esc(byId.get(d.from).name)} contre ${esc(byId.get(d.to).name)}</span>`).join('');
 
+const crownLine = (m, byId) => { const k = m.crown; return k ? `<span class="played">👑 ${esc(byId.get(k.to).name)} devient ${byId.get(k.to).gender === 'F' ? 'reine' : 'roi'} du terrain${k.from ? `, à la place ${of(byId.get(k.from).name)}` : ''}</span>` : ''; };
+/** Roi du terrain, en haut du classement. Rien hors saison, ni avant le premier match. */
+function throne(c, me, byId) {
+  if (c.season.over || !c.players.some((p) => p.season)) return '';
+  const p = byId.get(c.king?.id), she = p?.gender === 'F', { days, limit } = c.king || {}, since = days > 1 ? `depuis ${days} jours` : days ? 'depuis hier' : 'depuis aujourd’hui';
+  const text = !p ? ['👑 La couronne est à prendre !', 'Elle ira au prochain vainqueur d’un match.']
+    : p === me ? [`👑 Tu es ${she ? 'la reine' : 'le roi'} du terrain ${since}`, `Rejoue d’ici au ${seasonDay(limit)} pour garder ta couronne.`]
+      : [`👑 <a href="#/club/${c.id}/joueur/${p.id}">${esc(p.name)}</a> est ${she ? 'la reine' : 'le roi'} du terrain ${since}`, `Bats-${she ? 'la' : 'le'} pour prendre sa place.`];
+  return `<section class="card throne">${p ? mascot(p.id, { crown: true }) : ''}<p><strong>${text[0]}</strong><br><span class="small">${text[1]}</span></p>${infoButton('crown', 'Comment marche la couronne ?')}${infoDialog('crown', 'Roi ou reine du terrain', [
+    ['👑', 'Prendre la couronne', 'Bats la personne qui la porte, en simple, en double ou en mixte. Le premier vainqueur de la saison la prend.'],
+    ['👥', 'À 2 contre 2', 'Elle va au moins bien classé des deux vainqueurs, d’après leur cote dans la discipline jouée.'],
+    ['⏳', `${CROWN_DAYS} jours`, 'Sans jouer pendant ce délai, on perd la couronne. Le prochain vainqueur du club la prend.'],
+    ['🏅', 'À gagner', 'Le badge « Tête couronnée ». La couronne ne rapporte pas de points en plus.'],
+  ])}</section>`;
+}
 function board({ c, me, byId, body, reload }) {
   const duels = duelList({ c, me, byId });
   const ranked = c.players.filter((p) => p.active && p.stats.played).sort((a, b) => b.stats.points - a.stats.points || b.stats.won / b.stats.played - a.stats.won / a.stats.played);
   ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
-  const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}${armedIcon(p)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
-  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Tu as ${me.boosts.stock.length} bonus à jouer` : 'Tu as un bonus à jouer'}</strong><br><span class="small">Active-le avant ton prochain match.</span></span></a>` : ''}${duels ? `<section class="card stack duels"><h2>⚔️ Mes défis</h2>${duelInfo()}${duels}</section>` : ''}${filters(c)}
+  const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.king })}<span>${esc(p.name)}${armedIcon(p)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
+  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Tu as ${me.boosts.stock.length} bonus à jouer` : 'Tu as un bonus à jouer'}</strong><br><span class="small">Active-le avant ton prochain match.</span></span></a>` : ''}${duels ? `<section class="card stack duels"><h2>⚔️ Mes défis</h2>${duelInfo()}${duels}</section>` : ''}${throne(c, me, byId)}${filters(c)}
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}<button type="button" id="share" aria-label="Partager le podium" title="Partager le podium">${shareIcon}</button></div>` : ''}
-    ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong>${armedIcon(p)} ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
+    ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.king })}<span><strong>${esc(p.name)}</strong>${armedIcon(p)} ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}`;
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
   bindDuels({ c, me, reload });
   bindInfo();
   onClick('#share', async () => {
     const subtitle = `${periodName(c)}, ${view.disc ? DISC[view.disc].toLowerCase() : 'toutes disciplines'}`;
-    const image = await podiumImage({ club: c.name, subtitle, site: location.host, places: ranked.slice(0, 3).map((p) => ({ id: p.id, name: p.name, points: p.stats.points, rank: p.rank, label: nth(p) })) });
+    const image = await podiumImage({ club: c.name, subtitle, site: location.host, places: ranked.slice(0, 3).map((p) => ({ id: p.id, name: p.name, points: p.stats.points, king: p.king, label: nth(p) })) });
     if (await shareImage(image, 'podium-smashboard.png', `Le podium de ${c.name} : ${subtitle}`) === 'saved') toast('Image du podium téléchargée.');
   });
 }
@@ -369,7 +388,7 @@ const names = (ids, byId) => ids.map((i) => esc(byId.get(i).name)).join(' et ');
 const mixedSides = (m, byId) => matchKind(...[m.a, m.b].map((ids) => ids.map((i) => byId.get(i)?.gender))).women !== 0;
 function matchList(ms, c, byId, me) {
   const line = (m, side) => { const win = m.winner === side, ids = side === 'A' ? m.a : m.b, k = side === 'A' ? 0 : 1; return `<span class="faces">${ids.map((i) => mascot(i)).join('')}</span><span class="${win ? 'win' : 'lost'}">${names(ids, byId)}</span><span class="score">${m.sets.map((s) => `<span class="${s[k] > s[1 - k] ? 'win' : 'lost'}">${s[k]}</span>`).join(' ')}</span><span class="gain ${win ? 'win' : ''}" title="Points gagnés">+${ids.length === 1 ? pointsOf(m, ids[0]) : m['pts' + side]}</span>`; };
-  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${mixedSides(m, byId) ? `<span class="inter">${discIcon(m.disc === 'S' ? 'M' : 'I')}${DISC[m.disc]} intergenre</span> ` : DISC[m.disc] + ', '}déclaré par ${esc(c.shortOf(m.author))}${m.halved ? ', points divisés par deux' : ''}${m.off ? ', <strong>hors saison</strong>' : ''}${duelLine(m, byId)}${boostLines(m, byId)}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
+  return `<ul class="list">${ms.map((m) => `<li class="match">${line(m, 'A')}${line(m, 'B')}<span class="soft small meta">${mixedSides(m, byId) ? `<span class="inter">${discIcon(m.disc === 'S' ? 'M' : 'I')}${DISC[m.disc]} intergenre</span> ` : DISC[m.disc] + ', '}déclaré par ${esc(c.shortOf(m.author))}${m.halved ? ', points divisés par deux' : ''}${m.off ? ', <strong>hors saison</strong>' : ''}${crownLine(m, byId)}${duelLine(m, byId)}${boostLines(m, byId)}</span>${m.canEdit ? `<a class="small" href="#/club/${c.id}/match/${m.id}">Corriger</a>` : ''}<div class="reacts" data-match="${m.id}">${reactions(m, me, byId, false)}</div></li>`).join('')}</ul>`;
 }
 /**
  * Liste de matchs par jour, avec « Voir plus ». Remplit `box` et renvoie la première réponse du serveur.
@@ -432,7 +451,7 @@ function players({ c, body }) {
 function player({ c, me, byId, body, reload }, pid) {
   const p = byId.get(Number(pid));
   if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
-  body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats">${stat('Points', starIcon, p.stats.points)}${stat('Victoires', cupIcon, `${p.stats.won}/${p.stats.played}`)}<i class="br"></i>${[['s', 'simple'], ['d', 'double'], ['m', 'mixte']].map(([d, l]) => stat(`Cote en ${l}`, discIcon(d.toUpperCase()), showCote(p, d))).join('')}</div></div>
+  body.innerHTML = `<div class="card who">${mascot(p.id, { crown: p.king })}<div class="stack"><div><h2>${esc(p.name)}${armedIcon(p)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats">${stat('Points', starIcon, p.stats.points)}${stat('Victoires', cupIcon, `${p.stats.won}/${p.stats.played}`)}<i class="br"></i>${[['s', 'simple'], ['d', 'double'], ['m', 'mixte']].map(([d, l]) => stat(`Cote en ${l}`, discIcon(d.toUpperCase()), showCote(p, d))).join('')}</div></div>
       ${infoButton('stats', 'À propos de ces chiffres')}</div>
     ${infoDialog('stats', 'Ces chiffres', [[starIcon, 'Points', 'Sur la période choisie dans le classement.'], [cupIcon, 'Victoires', 'Matchs gagnés sur matchs joués, sur la même période.'], [discIcon('S') + discIcon('D') + discIcon('M'), 'Cotes en simple, double et mixte', Math.max(p.at_s, p.at_d, p.at_m) ? `${p.verified ? 'Vérifiées' : 'Déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Lues au premier match.']],
       p.linked ? `<a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : '')}
@@ -529,7 +548,7 @@ async function matchForm({ c, me, byId, body }, mid) {
     const gap = Math.abs(p - 0.5), left = Math.round(p * 100);
     box.innerHTML = `<strong>${gap < 0.06 ? 'Ça va se jouer au filet !' : gap < 0.2 ? 'Léger avantage à ' + (p > 0.5 ? 'gauche' : 'droite') : gap < 0.35 ? 'Exploit en vue à ' + (p > 0.5 ? 'droite' : 'gauche') + ' ?' : 'David contre Goliath !'}</strong>
       <div class="chances" role="img" aria-label="Chances de gagner : gauche ${left} %, droite ${100 - left} %"><span>${left} %</span><span>${100 - left} %</span></div>
-      <div class="gains"><b>+${winPoints(p)}</b><span class="small">points si victoire</span><b>+${winPoints(1 - p)}</b></div>${old ? '' : all.map((i) => byId.get(i)).filter((x) => x.boosts.armed).map((x) => { const b = boost(x.boosts.armed.kind), from = x.boosts.armed.at + BOOST_LOCK; return `<span class="small">${b.icon} ${b.name} de ${esc(x.name)}${from > Date.now() ? `, à partir de ${hour(from)}` : ''}</span>`; }).join('')}`;
+      <div class="gains"><b>+${winPoints(p)}</b><span class="small">points si victoire</span><b>+${winPoints(1 - p)}</b></div>${old ? '' : all.map((i) => byId.get(i)).filter((x) => x.king).map((x) => `<span class="small">👑 ${esc(x.name)} remet sa couronne en jeu</span>`).join('') + all.map((i) => byId.get(i)).filter((x) => x.boosts.armed).map((x) => { const b = boost(x.boosts.armed.kind), from = x.boosts.armed.at + BOOST_LOCK; return `<span class="small">${b.icon} ${b.name} ${of(x.name)}${from > Date.now() ? `, à partir de ${hour(from)}` : ''}</span>`; }).join('')}`;
     [p, 1 - p].forEach((x, k) => { $$('.chances span', box)[k].style.flexGrow = x; });
   };
   // Un joueur n'est qu'à une place : il est grisé dans les autres listes.
@@ -596,8 +615,8 @@ async function celebrate(before, matchId, meId) {
   });
   const d = document.createElement('dialog');
   d.setAttribute('aria-labelledby', 'fin');
-  d.innerHTML = `<div class="stack"><h2 id="fin" tabindex="-1" autofocus>${title}</h2><div class="faces">${winners.map((i) => mascot(i, { crown: true })).join('')}</div>
-    <p class="gain">${names(winners, byId)} : +${winners.length === 1 ? pointsOf(m, winners[0]) : m['pts' + side]}</p><p>${line}</p>${m.duels ? `<p class="small">${duelLine(m, byId)}</p>` : ''}${m.extra ? `<p class="small">${boostLines(m, byId)}</p>` : ''}
+  d.innerHTML = `<div class="stack"><h2 id="fin" tabindex="-1" autofocus>${title}</h2><div class="faces">${winners.map((i) => mascot(i, { crown: byId.get(i).king })).join('')}</div>
+    <p class="gain">${names(winners, byId)} : +${winners.length === 1 ? pointsOf(m, winners[0]) : m['pts' + side]}</p><p>${line}</p>${m.crown ? `<p class="small">${crownLine(m, byId)}</p>` : ''}${m.duels ? `<p class="small">${duelLine(m, byId)}</p>` : ''}${m.extra ? `<p class="small">${boostLines(m, byId)}</p>` : ''}
     ${gained.length ? `<p><strong>${gained.length > 1 ? 'Bonus gagnés' : 'Bonus gagné'}</strong></p><ul class="list boosts">${gained.join('')}</ul>` : ''}
     ${fresh.length ? `<p><strong>${fresh.length > 1 ? 'Nouveaux badges' : 'Nouveau badge'}</strong></p><ul class="badges">${fresh.map((b) => `<li class="got">${badgeIcon(b.id, b.tiers ? b.level : 0)}<span><strong>${b.name}${b.tiers ? `, ${TIERS[b.level - 1].toLowerCase()}` : ''}</strong><span class="small">${esc(b.who)}</span></span></li>`).join('')}</ul>` : ''}
     <button class="primary">Au suivant !</button></div>`;
@@ -712,6 +731,9 @@ function points() {
     <section class="card stack" id="regles-defis"><h2>Les défis</h2><p>Ouvre la fiche d’un joueur et défie-le, à 1 contre 1 ou à 2 contre 2. Vous êtes seuls tous les deux à voir le défi, sur le classement et sur vos fiches, et vous avez ${DUEL_DAYS} jours pour le jouer. S’il n’est pas joué, il disparaît sans pénalité.</p>
       <p>À 2 contre 2, chacun amène son partenaire. Il est relevé par le premier match déclaré ensuite où les deux joueurs du défi sont <strong>dans des camps opposés</strong>, quels que soient les partenaires.</p>
       <p>Un défi ne rapporte pas de points en plus, mais il fait avancer deux badges : « Relève le gant » et « Fine lame ». Seuls les deux joueurs du défi les gagnent, pas leurs partenaires. Chacun peut avoir lancé ${DUEL_MAX} défis en même temps.</p></section>
+    <section class="card stack" id="regles-couronne"><h2>Roi ou reine du terrain</h2><p>Une seule couronne circule dans le club. Bats la personne qui la porte, en simple, en double ou en mixte, et elle est à toi. Le premier vainqueur de la saison la prend.</p>
+      <p>À 2 contre 2, elle va au moins bien classé des deux vainqueurs, d’après leur cote dans la discipline jouée. À cote égale, elle va à celui qui l’a portée le moins longtemps cette saison.</p>
+      <p>Sans jouer pendant ${CROWN_DAYS} jours, on la perd, et le prochain vainqueur du club la prend. Elle ne rapporte pas de points, mais elle fait avancer le badge « Tête couronnée ». Elle est remise en jeu à chaque saison.</p></section>
     <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même.</p><p>La saison va du 1er septembre au 30 juin, sauf si le créateur du club a choisi d’autres dates. Les matchs joués entre deux saisons rapportent aussi des points et des badges, mais ils ne comptent ni dans le classement « Saison » ni pour les titres.</p><p>Ton titre, lui, suit tous tes points de la saison, simple, double et mixte réunis. Il repart de zéro à chaque nouvelle saison. Pour devenir une légende, il faut jouer souvent toute la saison, et réussir quelques exploits.</p>
       <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min.toLocaleString('fr-FR')} points</td></tr>`).join('')}</tbody></table></section>
     <section class="stack"><h2>Les médailles de saison</h2><p>Quand une saison se termine, les trois premiers du classement « Saison », toutes disciplines réunies, gagnent une médaille à garder sur leur fiche. À égalité de points, la médaille est la même. Il faut au moins trois joueurs classés.</p>

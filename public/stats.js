@@ -34,6 +34,7 @@ export function statsPage(s, { link, face, icon, boosts, empty }) {
   const records = [
     s.upset && ['Le plus gros exploit', `${game(s.upset)} <span class="soft">${Math.max(1, Math.round(100 * s.upset.chance))} % de chances avant le match.</span>`],
     s.tight && ['Le match le plus serré', game(s.tight)],
+    s.reign && ['Le plus long règne', `👑 ${link(s.reign.id)}, <strong>${s.reign.days} jour${s.reign.days > 1 ? 's' : ''}</strong> ${s.reign.open ? 'et ça continue, depuis le' : 'à partir du'} ${fr(s.reign.from, { day: 'numeric', month: 'long' }).replace(/^1 /, '1er ')}.`],
     s.busiest?.n > 1 && ['La plus grosse journée', `${longDay(s.busiest.day)} : <strong>${matchs(s.busiest.n)}</strong>.`],
   ].filter(Boolean);
   const duos = [

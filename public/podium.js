@@ -27,7 +27,7 @@ function fit(ctx, text, width, size, maxLines = 2) {
 }
 
 /**
- * Image PNG du podium. `places` : les trois premiers, dans l'ordre, [{ id, name, points, rank, label }].
+ * Image PNG du podium. `places` : les trois premiers, dans l'ordre, [{ id, name, points, label, king }], king portant la couronne.
  */
 export async function podiumImage({ club, subtitle, places, site }) {
   await Promise.all([500, 700].map((w) => document.fonts.load(`${w} 40px Fredoka`)));
@@ -60,7 +60,7 @@ export async function podiumImage({ club, subtitle, places, site }) {
     ctx.fillStyle = '#fff';
     ctx.font = `700 ${name.px}px Fredoka, sans-serif`;
     name.lines.forEach((l, i) => ctx.fillText(l, x, y - 22 - (name.lines.length - 1 - i) * line));
-    const f = await face(p.id, p.rank === 1, size);
+    const f = await face(p.id, p.king, size);
     ctx.drawImage(f.img, x - f.width / 2, y - 30 - name.lines.length * line - f.height, f.width, f.height);
   }
   ctx.restore();

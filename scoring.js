@@ -137,6 +137,31 @@ export function metDuels(duels, matches) {
   return met;
 }
 
+export const CROWN_DAYS = 14; // sans jouer pendant ce délai, le roi du terrain perd la couronne
+/**
+ * Règnes d'une saison, dans l'ordre : [{ match, to, from, days, limit, open }]. Rien n'est stocké.
+ * Qui bat le roi prend la couronne ; à 2 contre 2, c'est le moins bien coté des deux vainqueurs, puis celui qui l'a portée le moins longtemps.
+ * scored : matchs de la saison, dans l'ordre. here(id) : joueur toujours au club. until : aujourd'hui, ou le dernier jour de la saison terminée.
+ * limit : dernier jour où le roi garde la couronne sans rejouer. open : il la porte encore à la date until.
+ */
+export function reigns(scored, here, until) {
+  const out = [], worn = new Map(), DAY = 864e5;
+  let king = null;
+  const end = (day) => { king.days = Math.round((day - king.start) / DAY); worn.set(king.to, (worn.get(king.to) || 0) + king.days); king = null; };
+  for (const m of scored) {
+    const day = midnight(m.played_at), winners = m.winner === 'A' ? m.a : m.b, all = [...m.a, ...m.b];
+    if (king && day > king.limit) end(king.limit);
+    if (king && !all.includes(king.to)) continue;
+    if (king && winners.includes(king.to)) { king.limit = day + CROWN_DAYS * DAY; continue; }
+    const from = king?.to ?? null, cotes = m.cotes?.[m.disc.toLowerCase()] || [], cote = (id) => cotes[all.indexOf(id)] ?? 0;
+    if (king) end(day);
+    const [to] = winners.filter(here).sort((x, y) => cote(x) - cote(y) || (worn.get(x) || 0) - (worn.get(y) || 0) || x - y);
+    if (to) out.push(king = { match: m.id, to, from, start: day, limit: day + CROWN_DAYS * DAY, days: 0, open: false });
+  }
+  if (king) { const last = king, open = until <= king.limit; end(Math.min(until, king.limit)); last.open = open; }
+  return out;
+}
+
 export const TIERS = ['Bronze', 'Argent', 'Or', 'Diamant'];
 export const BADGES = [
   ['debut', 'Premier volant', 'Jouer son premier match'],
@@ -149,6 +174,7 @@ export const BADGES = [
   ['geant', 'Tueur de géants', 'Gagner # fois avec 30 % de chances ou moins', [1, 5, 10, 25]],
   ['defi', 'Relève le gant', 'Jouer # défis', [1, 5, 15, 30]],
   ['duel', 'Fine lame', 'Gagner # défis', [1, 5, 10, 20]],
+  ['couronne', 'Tête couronnée', 'Prendre # fois la couronne du terrain', [1, 3, 10, 25]],
   ['serieS', 'As du simple', 'Gagner # simples de suite', [3, 5, 8, 12]],
   ['serieD', 'As du double', 'Gagner # doubles de suite', [3, 5, 8, 12]],
   ['serieM', 'As du mixte', 'Gagner # mixtes de suite', [3, 5, 8, 12]],
@@ -189,7 +215,7 @@ export function playerStats(playerId, scored) {
   const got = new Set(), discs = new Set(), partners = new Map(), faced = new Set(), beaten = new Set();
   const losses = new Map(), days = new Map(), weeks = new Set(), wonWeeks = new Set();
   const run = { S: 0, D: 0, M: 0 }, best = { ...run };
-  let lost = 0, giants = 0, duels = 0, duelsWon = 0;
+  let lost = 0, giants = 0, duels = 0, duelsWon = 0, crowns = 0;
   for (const m of scored) {
     const side = m.a.includes(playerId) ? 'A' : m.b.includes(playerId) ? 'B' : null;
     if (!side) continue;
@@ -197,6 +223,7 @@ export function playerStats(playerId, scored) {
     const mate = mine.find((id) => id !== playerId), cap = FORMATS[m.target] ?? FORMATS[15];
     s.played++;
     if (m.duels?.some((d) => d.from === playerId || d.to === playerId)) { duels++; if (won) duelsWon++; }
+    if (m.crown?.to === playerId) crowns++;
     s.points += pointsOf(m, playerId);
     got.add('debut');
     if (lost >= 5) got.add('coeur');
@@ -249,7 +276,7 @@ export function playerStats(playerId, scored) {
   const clubWeeks = weeks.size ? [...new Set(scored.map((m) => weekOf(m.played_at)))].sort((x, y) => x - y) : [];
   const count = {
     marathon: s.played, fidele: longestRun(weeks, clubWeeks), machine: longestRun(wonWeeks, clubWeeks),
-    papillon: partners.size, tour: faced.size, chasseur: beaten.size, geant: giants, defi: duels, duel: duelsWon, serieS: best.S, serieD: best.D, serieM: best.M,
+    papillon: partners.size, tour: faced.size, chasseur: beaten.size, geant: giants, defi: duels, duel: duelsWon, couronne: crowns, serieS: best.S, serieD: best.D, serieM: best.M,
   };
   for (const { id, tiers } of BADGES) {
     if (!tiers) { if (got.has(id)) s.badges.push({ id, level: 1 }); } else if (count[id]) s.badges.push({ id, n: count[id], level: tiers.filter((t) => count[id] >= t).length });

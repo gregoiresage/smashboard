@@ -245,6 +245,59 @@ test('défis : lancer, répondre, jouer', async (t) => {
   assert.equal((await db.execute('SELECT * FROM duels')).rows.length, 0);
 });
 
+test('roi du terrain', () => {
+  const day = Date.parse('2026-12-01'), D = 864e5;
+  let id = 0;
+  const g = (a, b, at = 0, cotes) => ({ id: ++id, disc: a.length > 1 ? 'D' : 'S', a, b, winner: 'A', sets: [[15, 3], [15, 3]], prob_a: 0.5, played_at: day + at * D, cotes });
+  const run = (games, until = 0, here = () => true) => r.reigns(games, here, day + until * D).map((x) => [x.to, x.from, x.days, x.open]);
+  assert.deepEqual(run([]), []);
+  assert.deepEqual(run([g([1], [2]), g([3], [4], 1), g([1], [3], 2), g([3], [1], 5)], 7), [[1, null, 5, false], [3, 1, 2, true]], 'on ne la prend qu’au roi');
+  const d = (list) => ({ s: [], d: list, m: [] });
+  assert.deepEqual(run([g([1], [2]), g([3, 4], [1, 5], 1, d([1620, 940, 1580, 1000]))], 1).at(-1), [4, 1, 0, true], 'le moins bien coté');
+  assert.deepEqual(run([g([1], [2]), g([1, 3], [4, 5], 1, d([1500, 900, 900, 900]))], 2), [[1, null, 2, true]], 'gagner en paire la garde');
+  assert.deepEqual(run([g([3], [2]), g([1], [3], 2), g([3, 4], [1, 5], 3, d([1000, 1000, 1000, 1000]))], 3).at(-1), [4, 1, 0, true], 'à cote égale, portée le moins longtemps');
+  assert.deepEqual([run([g([1], [2])], 14), run([g([1], [2])], 15)], [[[1, null, 14, true]], [[1, null, 14, false]]], 'délai');
+  assert.deepEqual(run([g([1], [2]), g([3], [4], 14), g([3], [4], 15)], 16), [[1, null, 14, false], [3, null, 1, true]], 'couronne libre');
+  assert.deepEqual(run([g([1], [2]), g([1], [2], 10), g([3], [4], 20)], 20), [[1, null, 20, true]], 'rejouer prolonge');
+  assert.deepEqual(run([g([1], [2]), g([3], [1], 1), g([4], [5], 2)], 2, (x) => x !== 3), [[1, null, 1, false], [4, null, 0, true]], 'joueur parti');
+  const [m] = r.scoreMatches([{ ...g([1], [2]), crown: { to: 1 } }]), badge = (p) => r.playerStats(p, [m]).badges.find((b) => b.id === 'couronne')?.level;
+  assert.deepEqual([badge(1), badge(2)], [1, undefined]);
+});
+
+test('roi du terrain : dans le club', async (t) => {
+  const ffbad = { searchClubs: async (q) => [{ ffbad_id: '9', ffbad_code: q, name: 'Club ' + q, city: 'BREST', postcode: '29200' }], clubPlayers: async () => [] };
+  const { server, db } = await createApp({ url: ':memory:', ffbad });
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => server.close());
+  let jar = '';
+  const call = async (method, path, body) => {
+    const res = await fetch(`http://localhost:${server.address().port}/api${path}`, { method, headers: { 'Content-Type': 'application/json', Cookie: jar }, body: body && JSON.stringify(body) });
+    jar = res.headers.get('set-cookie')?.split(';')[0] ?? jar;
+    return { status: res.status, ...(await res.json()) };
+  };
+  const { id } = await call('POST', '/clubs', { ffbad_code: 'AAA29', password: 'motdepasse-test' }), at = `/clubs/${id}`, D = 864e5;
+  const paris = (ago) => new Date(Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' })) - ago * D).toISOString().slice(0, 10);
+  // saison ouverte il y a 60 jours, pour 300 jours : elle contient toujours les matchs ci-dessous
+  const season = (start, end) => call('POST', at + '/season', { start: paris(start).slice(5), end: paris(end).slice(5) });
+  assert.equal((await season(60, -200)).status, 200);
+  const [ana, bea, cam] = await Promise.all(['Ana A', 'Bea B', 'Cam C'].map(async (name) => Number((await db.execute({ sql: "INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,'F',1000,1000,1000,1,1)", args: [id, name] })).lastInsertRowid)));
+  const play = async (a, b, ago) => (await call('POST', at + '/matches', { me: a, a: [a], b: [b], sets: [[15, 3], [15, 3]], played_at: paris(ago) })).id;
+  const king = async () => { const k = (await call('GET', at)).king; return k && [k.id, k.days]; };
+  assert.equal(await king(), null);
+  await play(ana, bea, 5);
+  const last = await play(cam, ana, 2);
+  assert.deepEqual(await king(), [cam, 2]);
+  const seen = (await call('GET', `${at}/matches?period=all&id=${last}`)).matches[0];
+  assert.deepEqual([seen.crown.to, seen.crown.from], [cam, ana]);
+  assert.deepEqual((({ id: who, days, open }) => [who, days, open])((await call('GET', at + '/stats?period=all')).reign), [ana, 3, false]);
+  await call('DELETE', `${at}/players/${cam}`);
+  assert.equal(await king(), null, 'le roi a quitté le club');
+  await call('DELETE', `${at}/matches/${last}`);
+  assert.deepEqual(await king(), [ana, 5], 'match supprimé : elle revient');
+  assert.equal((await season(60, 1)).status, 200);
+  assert.equal(await king(), null, 'saison terminée');
+});
+
 test('statistiques du club', () => {
   const day = Date.parse('2026-12-28'); // un lundi
   const g = (id, disc, a, b, sets, winner, prob_a, ago = 0, women = 0) => ({ id, disc, a, b, sets, winner, prob_a, women, played_at: day - ago * 864e5 });
@@ -664,7 +717,7 @@ test('badges', () => {
   const lift = (d) => [play({ disc: 'D', a: [4, 1], b: [2, 3], cotes: { s: [1, 1, 1, 1], d: d, m: [1, 1, 1, 1] } })];
   assert.deepEqual([has(lift([900, 1200, 1, 1]), 'ascenseur'), has(lift([900, 1200, 1, 1]), 'ascenseur', 4), has(lift([901, 1200, 1, 1]), 'ascenseur'), has([play({ disc: 'D', a: [1, 4], b: [2, 3] })], 'ascenseur')], [true, false, false, false]);
   assert.deepEqual([has(times(5, () => lose()), 'coeur'), has(times(6, () => lose()), 'coeur')], [false, true]);
-  assert.equal(new Set(r.BADGES.map((b) => b.id)).size, 30);
+  assert.equal(new Set(r.BADGES.map((b) => b.id)).size, 31);
 });
 
 test('super admin et mot de passe perdu', async (t) => {

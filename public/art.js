@@ -48,6 +48,7 @@ const ICONS = {
   roue: ['#5c6b8a', '<circle cx="24" cy="24" r="13" fill="none" stroke="#fff" stroke-width="3.4"/><path d="M24 12v24M12 24h24M15.500 15.500l17 17M32.500 15.500l-17 17" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24" cy="24" r="3.4"/>'],
   defi: ['#d2527f', '<path d="M16 38V22l-3-7a2.500 2.500 0 0 1 4.500-2l3 6V10a2.500 2.500 0 0 1 5 0v7V9a2.500 2.500 0 0 1 5 0v9-6a2.500 2.500 0 0 1 5 0v14c0 4-2 6-3 8v4z"/>'],
   duel: ['#3d6fd1', '<path d="M12 10l19 21M36 10L17 31" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M26 33l8-7M22 33l-8-7M32 32l5 6M16 32l-5 6" fill="none" stroke="#fff" stroke-width="3.400" stroke-linecap="round"/>'],
+  couronne: ['#e0a100', '<path d="M10 34l-2-18 9 7 7-12 7 12 9-7-2 18z"/><circle cx="24" cy="28" r="3" fill="#e0a100"/>'],
   revanche: ['#f07f2e', '<path d="M15 19h13a7 7 0 0 1 0 14H17" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 10v18L8 19z"/>'],
   bete: ['#4b3f8f', '<path d="M12 11l6 5a14 14 0 0 1 12 0l6-5v15a12 12 0 0 1-24 0z"/><path d="M17 22l6 3M31 22l-6 3M19 32l2-2 3 2 3-2 2 2" fill="none" stroke="#4b3f8f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'],
   gloire: ['#f2a500', '<circle cx="24" cy="24" r="7.500"/><path d="M24 9v3M24 36v3M9 24h3M36 24h3M13.500 13.500l2 2M32.500 32.500l2 2M34.500 13.500l-2 2M15.500 32.500l-2 2" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>'],

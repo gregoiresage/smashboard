@@ -270,12 +270,19 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     const met = new Set(scored.flatMap((m) => (m.duels || []).map((d) => d.id))), here = new Set(active.map((p) => p.id)), today = Date.parse(parisDay(Date.now()));
     return duels.filter((d) => !met.has(d.id) && here.has(d.from) && here.has(d.to)).map(({ day, at, ...d }) => ({ ...d, until: day + rules.DUEL_DAYS * DAY })).filter((d) => d.until >= today);
   }
-  /** Matchs d'un club, comptés, dans l'ordre chronologique, avec les bonus joués et les défis relevés. */
+  /** Matchs d'un club, comptés, dans l'ordre chronologique, avec les bonus joués, les défis relevés et les prises de couronne. */
   async function loadMatches(clubId) {
-    const [rows, duels, played] = await Promise.all([all('SELECT * FROM matches WHERE club_id=?', clubId), allDuels(clubId), all('SELECT match_id,player_id,kind FROM boosts WHERE club_id=? AND match_id IS NOT NULL', clubId)]);
+    const [club, gone, rows, duels, played] = await Promise.all([getClub(clubId), all('SELECT id FROM players WHERE club_id=? AND active=0', clubId), all('SELECT * FROM matches WHERE club_id=?', clubId), allDuels(clubId), all('SELECT match_id,player_id,kind FROM boosts WHERE club_id=? AND match_id IS NOT NULL', clubId)]);
     const byMatch = Map.groupBy(played, (b) => b.match_id);
     const list = rows.map(shapeMatch), met = rules.metDuels(duels, list);
-    return rules.scoreMatches(list.map((m) => ({ ...m, ...(met.has(m.id) && { duels: met.get(m.id).map(({ id, from, to }) => ({ id, from, to })) }), ...(byMatch.has(m.id) && { boosts: Object.fromEntries(byMatch.get(m.id).map((b) => [b.player_id, b.kind])) }) })));
+    const scored = rules.scoreMatches(list.map((m) => ({ ...m, ...(met.has(m.id) && { duels: met.get(m.id).map(({ id, from, to }) => ({ id, from, to })) }), ...(byMatch.has(m.id) && { boosts: Object.fromEntries(byMatch.get(m.id).map((b) => [b.player_id, b.kind])) }) })));
+    // une couronne par saison ; hors saison, elle n'est pas en jeu
+    const dates = seasonOf(club), today = Date.parse(parisDay(Date.now())), left = new Set(gone.map((p) => p.id)), byId = new Map(scored.map((m) => [m.id, m]));
+    for (const games of Map.groupBy(scored.filter((m) => !seasonAt(dates, m.played_at).over), (m) => seasonAt(dates, m.played_at).from).values()) {
+      const { last } = seasonAt(dates, games[0].played_at);
+      for (const { match, to, from, days, limit, open } of rules.reigns(games, (id) => !left.has(id), Math.min(today, last))) byId.get(match).crown = { to, from, days, limit, open: open && today <= last };
+    }
+    return scored;
   }
   /** Bonus d'un joueur cette saison : réserve, et celui qu'il a activé. Un bonus activé qui n'est plus en réserve est ignoré. */
   const boostsOf = (playerId, scored, armed, dates) => {
@@ -638,7 +645,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const disc = query.get('disc'), dates = seasonOf(club), wanted = inPeriod(query.get('period'), dates);
       const shown = scored.filter((m) => wanted(m) && (!disc || m.disc === disc));
       const season = scored.filter(inPeriod('season', dates)); // les titres ne dépendent pas des filtres
-      const medals = seasonMedals(scored, dates);
+      const medals = seasonMedals(scored, dates), crown = scored.findLast((m) => m.crown)?.crown;
       return {
         ...base, season: { start: dates[0], end: dates[1], ...seasonAt(dates) }, code: club.code, ffbad_code: club.ffbad_code, ffbad_num: club.ffbad_num,
         players: players.map((p) => ({
@@ -646,6 +653,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
           verified: !!p.verified, at_s: p.at_s ?? p.cote_at, at_d: p.at_d ?? p.cote_at, at_m: p.at_m ?? p.cote_at, linked: !!p.licence, licence: p.licence, minor: (p.licence && age.get(p.licence)) || null, active: !!p.active,
           stats: rules.playerStats(p.id, shown), season: rules.playerStats(p.id, season).points, medals: medals.get(p.id) || [], boosts: p.active ? boostsOf(p.id, scored, armed, dates) : { stock: [], armed: null }, badges: rules.playerStats(p.id, scored).badges,
         })),
+        king: crown?.open ? { id: crown.to, days: crown.days, limit: crown.limit } : null, // roi du terrain
         duels: await openDuels(club.id, scored), messages,
       };
     }],
@@ -758,11 +766,13 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     // Page « Stats » : la période choisie, et le calendrier des 53 dernières semaines.
     ['GET', /^\/api\/clubs\/(\d+)\/stats$/, 'member', async ({ params, query }) => {
       const list = await loadMatches(params[0]);
-      const { upset, tight, ...stats } = rules.clubStats(list.filter(inPeriod(query.get('period'), seasonOf(await getClub(params[0])))));
+      const shown = list.filter(inPeriod(query.get('period'), seasonOf(await getClub(params[0]))));
+      const { upset, tight, ...stats } = rules.clubStats(shown);
+      const reign = shown.filter((m) => m.crown?.days).sort((x, y) => y.crown.days - x.crown.days)[0]; // plus long règne commencé pendant la période
       const brief = (m) => ({ id: m.id, a: m.a, b: m.b, sets: m.sets, winner: m.winner, played_at: m.played_at });
       const today = Date.parse(parisDay(Date.now())), from = periodStart('week') - 52 * 7 * DAY, calendar = {};
       for (const day of list.map((m) => rules.midnight(m.played_at))) if (day >= from && day <= today) calendar[day] = (calendar[day] || 0) + 1;
-      return { ...stats, upset: upset && { ...brief(upset.match), chance: upset.chance }, tight: tight && brief(tight), calendar: { from, today, days: calendar } };
+      return { ...stats, reign: reign && { id: reign.crown.to, days: reign.crown.days, from: reign.played_at, open: reign.crown.open }, upset: upset && { ...brief(upset.match), chance: upset.chance }, tight: tight && brief(tight), calendar: { from, today, days: calendar } };
     }],
 
     ['POST', /^\/api\/clubs\/(\d+)\/matches$/, 'member', async ({ params, body, session }) => {
