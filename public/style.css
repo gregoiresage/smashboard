@@ -157,5 +157,5 @@ dialog .played { color: inherit; }
 .who h2 { padding-right: 2.2rem; } dialog.info { padding: 0; background: var(--card); color: var(--ink); text-align: left; } dialog.info > .stack { padding: 1.5rem 1.4rem; justify-items: start; } dialog.info h2 { font-size: 1.6rem; color: inherit; transform: none; } dialog.info .list { width: 100%; } dialog.info .icons { display: inline-flex; gap: .4rem; margin-right: .5rem; vertical-align: -.15em; }
 /* Défis */
 .duel { display: grid; grid-template-columns: auto 1fr; gap: .8rem; align-items: start; } .duel { gap: .7rem .8rem; } .duel > .stack { display: contents; } .duel .row, .duel label { grid-column: 1 / -1; } .duel .row { gap: .5rem; } .duel .faces .mascot { width: 2.3rem; } .duels label[hidden] { display: none; }
-.duel.mine { background: var(--tint); border-radius: 14px; padding: .8rem; } .duel .btn, .duel button { min-height: 42px; padding: .35rem .9rem; font-size: .95rem; } .duels details .list { margin-top: .6rem; }
+.duel .btn, .duel button { min-height: 42px; padding: .35rem .9rem; font-size: .95rem; } 
 .duel .x { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; margin-left: auto; }
