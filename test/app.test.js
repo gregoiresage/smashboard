@@ -125,7 +125,7 @@ test('bonus : activation et match', async (t) => {
   const add = async (name) => Number((await db.execute({ sql: "INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,'F',1000,1000,1000,1,1)", args: [id, name] })).lastInsertRowid);
   const [ana, bea, cam] = [await add('Ana A'), await add('Bea B'), await add('Cam C')];
   const day = (ago = 0) => new Date(Date.now() - ago * 864e5).toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
-  const play = async (b, sets = [[15, 3], [15, 3]], played_at = day()) => (await member('POST', at + '/matches', { me: ana, a: [ana], b: [b], sets, played_at })).id;
+  const play = async (b, sets = [[15, 3], [15, 3]], played_at = day()) => (await member('POST', at + '/matches', { again: true, me: ana, a: [ana], b: [b], sets, played_at })).id;
   const boosts = async (who = ana) => (await member('GET', at)).players.find((p) => p.id === who).boosts;
   const points = async (mid) => { const m = (await member('GET', `${at}/matches?period=all&id=${mid}`)).matches[0]; return [r.pointsOf(m, ana), m.boosts?.[ana]]; };
   const arm = async (kind, who = member) => (await who('POST', at + '/boost', { me: ana, kind })).status;
@@ -206,7 +206,7 @@ test('défis : lancer, répondre, jouer', async (t) => {
   const [ana, bea, cam, dee, eva] = await Promise.all(['Ana A', 'Bea B', 'Cam C', 'Dee D', 'Eva E'].map(async (name) => Number((await db.execute({ sql: "INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,'F',1000,1000,1000,1,1)", args: [id, name] })).lastInsertRowid)));
   const defy = async (me, to, more = {}, who = member) => (await who('POST', at + '/duels', { me, to, ...more })).status;
   const open = async () => (await member('GET', at)).duels;
-  const play = async (a, b) => (await member('POST', at + '/matches', { me: a[0], a, b, sets: [[15, 3], [15, 3]], played_at: new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' }) })).id;
+  const play = async (a, b) => (await member('POST', at + '/matches', { again: true, me: a[0], a, b, sets: [[15, 3], [15, 3]], played_at: new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' }) })).id;
   const answer = async (d, me, a, mate) => (await member('POST', `${at}/duels/${d}`, { me, answer: a, mate })).status;
 
   assert.deepEqual([await defy(ana, bea, {}, device()), await defy(ana, ana), await defy(ana, 999), await defy(ana, bea, { pairs: true, mate: bea })], [401, 400, 400, 400]);
@@ -281,7 +281,7 @@ test('roi du terrain : dans le club', async (t) => {
   const season = (start, end) => call('POST', at + '/season', { start: paris(start).slice(5), end: paris(end).slice(5) });
   assert.equal((await season(60, -200)).status, 200);
   const [ana, bea, cam] = await Promise.all(['Ana A', 'Bea B', 'Cam C'].map(async (name) => Number((await db.execute({ sql: "INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,'F',1000,1000,1000,1,1)", args: [id, name] })).lastInsertRowid)));
-  const play = async (a, b, ago) => (await call('POST', at + '/matches', { me: a, a: [a], b: [b], sets: [[15, 3], [15, 3]], played_at: paris(ago) })).id;
+  const play = async (a, b, ago) => (await call('POST', at + '/matches', { again: true, me: a, a: [a], b: [b], sets: [[15, 3], [15, 3]], played_at: paris(ago) })).id;
   const king = async () => { const k = (await call('GET', at)).king; return k && [k.id, k.days]; };
   assert.equal(await king(), null);
   await play(ana, bea, 5);
@@ -787,4 +787,37 @@ test('super admin et mot de passe perdu', async (t) => {
   assert.equal((await boss('GET', '/super/clubs')).status, 401);
   for (let i = 0; i < 5; i++) await visitor('POST', '/super/login', { password: 'faux' + i });
   assert.equal((await visitor('POST', '/super/login', { password: 'super-mot-de-passe' })).status, 429, 'essais limités');
+});
+
+test('match déclaré deux fois : confirmation demandée', async (t) => {
+  const { server, db } = await createApp({ url: ':memory:', ffbad: { searchClubs: async () => [{ ffbad_id: '9', ffbad_code: 'AAA29', name: 'Club Double', city: 'BREST', postcode: '29200' }], clubPlayers: async () => [] } });
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => server.close());
+  let jar = '';
+  const call = async (method, path, body) => {
+    const res = await fetch(`http://localhost:${server.address().port}/api${path}`, { method, headers: { 'Content-Type': 'application/json', Cookie: jar }, body: body && JSON.stringify(body) });
+    jar = res.headers.get('set-cookie')?.split(';')[0] ?? jar;
+    return { status: res.status, ...(await res.json()) };
+  };
+  const { id } = await call('POST', '/clubs', { ffbad_code: 'AAA29', password: 'motdepasse-test' }), at = `/clubs/${id}/matches`;
+  const ids = [];
+  for (const name of ['Ana A', 'Bea B', 'Cam C', 'Dia D']) ids.push(Number((await db.execute({ sql: "INSERT INTO players(club_id,name,gender,cote_s,cote_d,cote_m,verified,cote_at) VALUES(?,?,'F',1000,1000,1000,1,1)", args: [id, name] })).lastInsertRowid));
+  const [a, b, c, d] = ids, day = (ago) => new Date(Date.now() - ago * 864e5).toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
+  const post = async (A, B, sets, o = {}) => call('POST', at, { me: a, a: A, b: B, sets, played_at: day(0), ...o });
+  const won = [[15, 3], [15, 7]], lost = [[3, 15], [7, 15]];
+
+  assert.equal((await post([a], [b], won)).status, 200);
+  const again = await post([a], [b], won, { me: b });
+  assert.deepEqual([again.status, again.twin], [409, { author: 'Ana A' }]);
+  assert.equal((await post([b], [a], lost)).status, 409, 'côtés inversés');
+  assert.equal((await post([b], [a], won)).status, 200, 'l’autre a gagné : autre match');
+  assert.equal((await post([a], [b], [[15, 7], [15, 3]])).status, 200, 'sets dans un autre ordre');
+  assert.equal((await post([a], [c], won)).status, 200, 'autre adversaire');
+  assert.equal((await post([a], [b], won, { played_at: day(1) })).status, 200, 'autre jour');
+  assert.equal((await post([a, b], [c, d], won)).status, 200);
+  assert.equal((await post([d, c], [b, a], lost)).status, 409, 'partenaires et côtés inversés');
+  assert.equal((await post([a, c], [b, d], won)).status, 200, 'autres paires');
+  const count = async () => (await call('GET', at + '?period=all')).total, before = await count();
+  assert.equal((await post([a], [b], won, { again: true })).status, 200, 'confirmé');
+  assert.equal(await count(), before + 1);
 });

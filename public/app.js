@@ -587,12 +587,33 @@ async function matchForm({ c, me, byId, body }, mid) {
   onSubmit($('form', body), async (f) => {
     const sets = (third.hidden ? [0, 1] : [0, 1, 2]).map((i) => [0, 1].map((s) => (f[`s${i}${s}`] === '' ? null : Number(f[`s${i}${s}`]))));
     if (reading.size) { await Promise.all(reading.values()); if (!$('form', body).reportValidity()) return; }
-    const saved = await api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { me: me?.id, a: ids('a'), b: ids('b'), sets, played_at: f.played_at,
+    const send = (again) => api(old ? 'PATCH' : 'POST', `/clubs/${c.id}/matches${old ? '/' + old.id : ''}`, { again, me: me?.id, a: ids('a'), b: ids('b'), sets, played_at: f.played_at,
       cotes: Object.fromEntries([...ids('a'), ...ids('b')].filter((i) => typed[key(i)] != null).map((i) => [i, typed[key(i)]])) });
+    let saved;
+    try { saved = await send(false); } catch (x) {
+      if (!x.twin) throw x;
+      if (!(await askTwin(c, x.twin.author, me))) return;
+      saved = await send(true);
+    }
     location.hash = `#/club/${c.id}/matchs`;
     if (old) toast('Match corrigé.'); else await celebrate(c, saved.id, me.id);
   });
   onClick('#del', async () => { if (!confirm('Supprimer ce match ? C’est définitif.')) return; await api('DELETE', `/clubs/${c.id}/matches/${old.id}`); location.hash = `#/club/${c.id}/matchs`; });
+}
+
+/** Même match déjà déclaré ce jour-là : vrai si on veut quand même l'enregistrer. */
+function askTwin(c, author, me) {
+  const who = c.players.find((p) => p.full === author), d = document.createElement('dialog');
+  d.className = 'info';
+  d.setAttribute('aria-labelledby', 'twin');
+  d.innerHTML = `<div class="stack"><h2 id="twin">Match déjà déclaré</h2><p>${who && who.id === me?.id ? 'Tu as' : `${esc(who?.name || author)} a`} déjà déclaré ce match : mêmes joueurs, même score, même jour.</p><p>Est-ce un autre match, avec exactement le même score ?</p>
+    <div class="row"><button type="button" class="primary" value="no" autofocus>Non, c’est le même</button><button type="button" value="yes">Oui, l’enregistrer aussi</button></div></div>`;
+  document.body.append(d);
+  return new Promise((done) => {
+    $$('button', d).forEach((b) => b.addEventListener('click', () => d.close(b.value)));
+    d.addEventListener('close', () => { d.remove(); done(d.returnValue === 'yes'); });
+    d.showModal();
+  });
 }
 
 /** Écran de fin de match : vainqueurs, points et badges gagnés à l'instant. */

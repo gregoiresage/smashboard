@@ -408,6 +408,14 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     return { row: [disc, A[0].id, A[1]?.id ?? null, B[0].id, B[1]?.id ?? null, JSON.stringify(body.sets), target, winner, prob, played, cotes, same ? old.women : women], updates };
   }
 
+  /** Match déjà déclaré ce jour-là avec les mêmes équipes et le même score, même si les côtés ou les partenaires sont inversés. */
+  async function twinOf(clubId, [, a1, a2, b1, b2, sets, , , , played]) {
+    const key = (a, b, s) => [[a, 0], [b, 1]].map(([side, i]) => [side.filter(Boolean).sort((x, y) => x - y).join('+'), s.map((x) => x[i]).join('-')].join(':')).sort().join(' ');
+    const day = Math.floor(played / DAY) * DAY, mine = key([a1, a2], [b1, b2], JSON.parse(sets));
+    const rows = await all('SELECT author,a1,a2,b1,b2,sets FROM matches WHERE club_id=? AND played_at>=? AND played_at<?', clubId, day, day + DAY);
+    return rows.find((m) => key([m.a1, m.a2], [m.b1, m.b2], JSON.parse(m.sets)) === mine);
+  }
+
   // [méthode, motif, accès, traitement] — accès : null, 'member' ou 'admin' du club dont l'id ouvre le chemin, ou 'super'
   const routes = [
     ['GET', /^\/api\/me$/, null, async ({ req }) => {
@@ -779,6 +787,8 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const club = await getClub(params[0]);
       const author = (await getPlayer(body.me, club.id)) || fail(400, 'Choisis d’abord ton nom dans la liste.');
       const { row, updates } = await readMatch(club, body, session);
+      const twin = body.again === true ? null : await twinOf(club.id, row);
+      if (twin) fail(409, 'Ce match est déjà déclaré.', { twin: { author: twin.author } }); // l'app demande confirmation, puis renvoie avec `again`
       const [saved] = await batch([['INSERT INTO matches(disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,cotes,women,club_id,author,session,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         ...row, club.id, author.name, session.token, Date.now()], ...updates]);
       const id = Number(saved.lastInsertRowid);
