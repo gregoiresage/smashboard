@@ -137,7 +137,7 @@ export function metDuels(duels, matches) {
   return met;
 }
 
-export const CROWN_DAYS = 14; // sans jouer pendant ce délai, le roi du terrain perd la couronne
+export const CROWN_DAYS = 7; // sans jouer pendant ce délai, le roi du terrain perd la couronne
 /**
  * Règnes d'une saison, dans l'ordre : [{ match, to, from, days, limit, open }]. Rien n'est stocké.
  * Qui bat le roi prend la couronne ; à 2 contre 2, c'est le moins bien coté des deux vainqueurs, puis celui qui l'a portée le moins longtemps.

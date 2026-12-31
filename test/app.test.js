@@ -256,9 +256,9 @@ test('roi du terrain', () => {
   assert.deepEqual(run([g([1], [2]), g([3, 4], [1, 5], 1, d([1620, 940, 1580, 1000]))], 1).at(-1), [4, 1, 0, true], 'le moins bien coté');
   assert.deepEqual(run([g([1], [2]), g([1, 3], [4, 5], 1, d([1500, 900, 900, 900]))], 2), [[1, null, 2, true]], 'gagner en paire la garde');
   assert.deepEqual(run([g([3], [2]), g([1], [3], 2), g([3, 4], [1, 5], 3, d([1000, 1000, 1000, 1000]))], 3).at(-1), [4, 1, 0, true], 'à cote égale, portée le moins longtemps');
-  assert.deepEqual([run([g([1], [2])], 14), run([g([1], [2])], 15)], [[[1, null, 14, true]], [[1, null, 14, false]]], 'délai');
-  assert.deepEqual(run([g([1], [2]), g([3], [4], 14), g([3], [4], 15)], 16), [[1, null, 14, false], [3, null, 1, true]], 'couronne libre');
-  assert.deepEqual(run([g([1], [2]), g([1], [2], 10), g([3], [4], 20)], 20), [[1, null, 20, true]], 'rejouer prolonge');
+  assert.deepEqual([run([g([1], [2])], 7), run([g([1], [2])], 8)], [[[1, null, 7, true]], [[1, null, 7, false]]], 'délai');
+  assert.deepEqual(run([g([1], [2]), g([3], [4], 7), g([3], [4], 8)], 9), [[1, null, 7, false], [3, null, 1, true]], 'couronne libre');
+  assert.deepEqual(run([g([1], [2]), g([1], [2], 5), g([3], [4], 10)], 10), [[1, null, 10, true]], 'rejouer prolonge');
   assert.deepEqual(run([g([1], [2]), g([3], [1], 1), g([4], [5], 2)], 2, (x) => x !== 3), [[1, null, 1, false], [4, null, 0, true]], 'joueur parti');
   const [m] = r.scoreMatches([{ ...g([1], [2]), crown: { to: 1 } }]), badge = (p) => r.playerStats(p, [m]).badges.find((b) => b.id === 'couronne')?.level;
   assert.deepEqual([badge(1), badge(2)], [1, undefined]);
