@@ -339,7 +339,8 @@ function throne(c, me, byId) {
       : [`👑 <a href="#/club/${c.id}/joueur/${p.id}">${esc(p.name)}</a> est ${she ? 'la reine' : 'le roi'} du terrain ${since}`, `Bats-${she ? 'la' : 'le'} pour prendre sa place.`];
   return `<section class="card throne">${p ? mascot(p.id, { crown: true }) : ''}<p><strong>${text[0]}</strong><br><span class="small">${text[1]}</span></p>${infoButton('crown', 'Comment marche la couronne ?')}${infoDialog('crown', 'Roi ou reine du terrain', [
     ['👑', 'Prendre la couronne', 'Bats la personne qui la porte, en simple, en double ou en mixte. Le premier vainqueur de la saison la prend.'],
-    ['👥', 'À 2 contre 2', 'Elle va au moins bien classé des deux vainqueurs, d’après leur cote dans la discipline jouée.'],
+    ['💪', 'Garder la couronne', 'Tant que tu gagnes, tu la gardes. À 2 contre 2 aussi : elle ne passe jamais à ton partenaire.'],
+    ['👥', 'Battre le roi ou la reine à 2', 'La couronne va à un seul des deux vainqueurs : le moins bien classé, d’après sa cote dans la discipline jouée.'],
     ['⏳', `${CROWN_DAYS} jours`, 'Sans jouer pendant ce délai, on perd la couronne. Le prochain vainqueur du club la prend.'],
     ['🏅', 'À gagner', 'Le badge « Tête couronnée ». La couronne ne rapporte pas de points en plus.'],
   ])}</section>`;
@@ -732,7 +733,8 @@ function points() {
       <p>À 2 contre 2, chacun amène son partenaire. Il est relevé par le premier match déclaré ensuite où les deux joueurs du défi sont <strong>dans des camps opposés</strong>, quels que soient les partenaires.</p>
       <p>Un défi ne rapporte pas de points en plus, mais il fait avancer deux badges : « Relève le gant » et « Fine lame ». Seuls les deux joueurs du défi les gagnent, pas leurs partenaires. Chacun peut avoir lancé ${DUEL_MAX} défis en même temps.</p></section>
     <section class="card stack" id="regles-couronne"><h2>Roi ou reine du terrain</h2><p>Une seule couronne circule dans le club. Bats la personne qui la porte, en simple, en double ou en mixte, et elle est à toi. Le premier vainqueur de la saison la prend.</p>
-      <p>À 2 contre 2, elle va au moins bien classé des deux vainqueurs, d’après leur cote dans la discipline jouée. À cote égale, elle va à celui qui l’a portée le moins longtemps cette saison.</p>
+      <p>Tant que tu gagnes, tu gardes la couronne. À 2 contre 2 aussi : elle ne passe jamais à ton partenaire, même s’il est moins bien classé que toi.</p>
+      <p>Si une paire bat le roi ou la reine, la couronne va à un seul des deux vainqueurs : le moins bien classé, d’après sa cote dans la discipline jouée. À cote égale, elle va à celui qui l’a portée le moins longtemps cette saison.</p>
       <p>Sans jouer pendant ${CROWN_DAYS} jours, on la perd, et le prochain vainqueur du club la prend. Elle ne rapporte pas de points, mais elle fait avancer le badge « Tête couronnée ». Elle est remise en jeu à chaque saison.</p></section>
     <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même.</p><p>La saison va du 1er septembre au 30 juin, sauf si le créateur du club a choisi d’autres dates. Les matchs joués entre deux saisons rapportent aussi des points et des badges, mais ils ne comptent ni dans le classement « Saison » ni pour les titres.</p><p>Ton titre, lui, suit tous tes points de la saison, simple, double et mixte réunis. Il repart de zéro à chaque nouvelle saison. Pour devenir une légende, il faut jouer souvent toute la saison, et réussir quelques exploits.</p>
       <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min.toLocaleString('fr-FR')} points</td></tr>`).join('')}</tbody></table></section>
