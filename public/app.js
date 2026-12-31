@@ -1,5 +1,5 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames, BOOSTS, BOOST_LOCK, BOOST_MAX, BOOST_STOCK, pointsOf, DUEL_DAYS, DUEL_MAX, CROWN_DAYS } from '/scoring.js';
-import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon, infoIcon, crossIcon, checkIcon } from '/art.js';
+import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon, infoIcon, crossIcon, checkIcon, racketsIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 import { statsPage, bindStats } from '/stats.js';
 
@@ -268,7 +268,7 @@ const bindInfo = () => $$('[data-info]').forEach((b) => {
   d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('button')) d.close(); }); // à côté de la popup, ou « Fermer »
 });
 const duelInfo = () => infoButton('duels', 'Comment marchent les défis ?') + infoDialog('duels', 'Les défis', [
-  ['⚔️', 'Lancer', `Depuis la fiche d’un joueur, à 1 contre 1 ou 2 contre 2. Pas plus de ${DUEL_MAX} à la fois.`],
+  [racketsIcon, 'Lancer', `Depuis la fiche d’un joueur, à 1 contre 1 ou 2 contre 2. Pas plus de ${DUEL_MAX} à la fois.`],
   ['🏸', 'Jouer', 'Le défi est relevé dès que vous déclarez un match l’un contre l’autre. À 2 contre 2, chacun vient avec le partenaire de son choix. Le bouton ✓ ouvre la déclaration du match, ✕ annule le défi.'],
   ['⏳', `${DUEL_DAYS} jours`, 'Passé ce délai, le défi disparaît, sans pénalité.'],
   ['🏅', 'À gagner', 'Deux badges, « Relève le gant » et « Fine lame ». Le match rapporte ses points habituels.'],
@@ -308,7 +308,7 @@ function duelCard(ctx, p) {
   const form = !me || mine ? '' : `<form id="defy" class="stack"><div class="seg sizes" role="group" aria-label="Nombre de joueurs">${[['', 'S', '1 contre 1'], ['2', 'D', '2 contre 2']].map(([k, d, l]) => `<button type="button" data-pairs="${k}" aria-pressed="${!k}">${discIcon(d)}<span>${l}</span></button>`).join('')}</div>
     <label id="mate" hidden>Mon partenaire<select name="mate">${mateOptions(c, [me.id, p.id])}</select><small>${esc(p.name)} choisira le sien.</small></label><p class="error" role="alert"></p><div class="row"><button class="primary">Lancer le défi</button></div></form>`;
   if (!list && !form && !mine) return '';
-  return `<section class="card stack duels" id="duels"><h2>⚔️ ${form ? `Défier ${esc(p.name)}` : 'Mes défis'}</h2>${duelInfo()}${list || (mine ? `<p class="soft">Aucun défi en cours. Pour en lancer un, ouvre la fiche d’un <a href="#/club/${c.id}/joueurs">joueur</a>.</p>` : '')}${form}</section>`;
+  return `<section class="card stack duels" id="duels"><h2>${racketsIcon} ${form ? `Défier ${esc(p.name)}` : 'Mes défis'}</h2>${duelInfo()}${list || (mine ? `<p class="soft">Aucun défi en cours. Pour en lancer un, ouvre la fiche d’un <a href="#/club/${c.id}/joueurs">joueur</a>.</p>` : '')}${form}</section>`;
 }
 /** Face-à-face animé au lancement d'un défi. Il se ferme tout seul, ou d'un toucher ; rien si les animations sont réduites. */
 function clash(me, p) {
@@ -316,7 +316,7 @@ function clash(me, p) {
   const d = document.createElement('div');
   d.className = 'clash';
   d.setAttribute('aria-hidden', 'true'); // le message qui suit dit la même chose
-  d.innerHTML = `<div class="ring"><div class="left">${mascot(me.id)}<b>${esc(me.name)}</b></div><span class="swords">⚔️</span><div class="right">${mascot(p.id)}<b>${esc(p.name)}</b></div></div><strong>Défi lancé !</strong>`;
+  d.innerHTML = `<div class="ring"><div class="left">${mascot(me.id)}<b>${esc(me.name)}</b></div><span class="swords">${racketsIcon}</span><div class="right">${mascot(p.id)}<b>${esc(p.name)}</b></div></div><strong>Défi lancé !</strong>`;
   const end = () => { clearTimeout(timer); d.remove(); }, timer = setTimeout(end, 2400);
   d.addEventListener('click', end);
   document.body.append(d);
@@ -327,7 +327,7 @@ function bindDefy({ c, me, reload }, p) {
   $$('[data-pairs]').forEach((b) => b.addEventListener('click', () => { pairs = !!b.dataset.pairs; $$('[data-pairs]').forEach((x) => x.setAttribute('aria-pressed', x === b)); $('#mate').hidden = !pairs; }));
   onSubmit($('#defy'), async (f) => { await api('POST', `/clubs/${c.id}/duels`, { me: me.id, to: p.id, pairs, mate: f.mate }); clash(me, p); toast(`${p.name} est au défi ! Tu as ${DUEL_DAYS} jours.`); await reload(); });
 }
-const duelLine = (m, byId) => (m.duels || []).map((d) => `<span class="played">⚔️ Défi relevé : ${esc(byId.get(d.from).name)} contre ${esc(byId.get(d.to).name)}</span>`).join('');
+const duelLine = (m, byId) => (m.duels || []).map((d) => `<span class="played">${racketsIcon} Défi relevé : ${esc(byId.get(d.from).name)} contre ${esc(byId.get(d.to).name)}</span>`).join('');
 
 const crownLine = (m, byId) => { const k = m.crown; return k ? `<span class="played">👑 ${esc(byId.get(k.to).name)} devient ${byId.get(k.to).gender === 'F' ? 'reine' : 'roi'} du terrain${k.from ? `, à la place ${of(byId.get(k.from).name)}` : ''}</span>` : ''; };
 /** Roi du terrain, en haut du classement. Rien hors saison, ni avant le premier match. */
@@ -351,7 +351,7 @@ function board({ c, me, byId, body, reload }) {
   ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
   const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.king })}<span>${esc(p.name)}${armedIcon(p)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
-  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Tu as ${me.boosts.stock.length} bonus à jouer` : 'Tu as un bonus à jouer'}</strong><br><span class="small">Active-le avant ton prochain match.</span></span></a>` : ''}${duels ? `<section class="card stack duels"><h2>⚔️ Mes défis</h2>${duelInfo()}${duels}</section>` : ''}${throne(c, me, byId)}${filters(c)}
+  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Tu as ${me.boosts.stock.length} bonus à jouer` : 'Tu as un bonus à jouer'}</strong><br><span class="small">Active-le avant ton prochain match.</span></span></a>` : ''}${duels ? `<section class="card stack duels"><h2>${racketsIcon} Mes défis</h2>${duelInfo()}${duels}</section>` : ''}${throne(c, me, byId)}${filters(c)}
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}<button type="button" id="share" aria-label="Partager le podium" title="Partager le podium">${shareIcon}</button></div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.king })}<span><strong>${esc(p.name)}</strong>${armedIcon(p)} ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}`;
