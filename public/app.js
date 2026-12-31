@@ -1,5 +1,5 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames, BOOSTS, BOOST_LOCK, BOOST_MAX, BOOST_STOCK, pointsOf, DUEL_DAYS, DUEL_MAX } from '/scoring.js';
-import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon, infoIcon } from '/art.js';
+import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon, infoIcon, crossIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 import { statsPage, bindStats } from '/stats.js';
 
@@ -261,12 +261,10 @@ function duelList(ctx, wanted = () => true) {
   const item = (d) => {
     const days = Math.round((d.until - today) / 864e5), left = days > 1 ? `encore ${days} jours` : days ? 'jusqu’à demain' : 'dernier jour';
     const state = d.answer === 'yes' ? ', <strong>défi accepté</strong>' : d.answer === 'no' ? `, <strong>${esc(byId.get(d.to).name)} a répondu « pas cette fois »</strong>` : '';
-    const text = `⚔️ ${byId.get(d.from).name} défie ${byId.get(d.to).name} en ${d.pairs ? '2 contre 2' : '1 contre 1'} ! À jouer d’ici au ${seasonDay(d.until)} : ${location.origin}/#/club/${c.id}`;
     const buttons = [
       ...(d.to === me?.id && !d.answer ? [`<button type="button" class="primary" data-duel="${d.id}" data-do="yes">Je relève !</button>`, `<button type="button" data-duel="${d.id}" data-do="no">Pas cette fois</button>`] : []),
       ...((d.from === me?.id && d.answer !== 'no') || (d.to === me?.id && d.answer === 'yes') ? [`<a class="btn" href="#/club/${c.id}/match/defi${d.id}">Déclarer le match</a>`] : []),
-      ...(d.from === me?.id && !d.answer ? [`<a class="btn" href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener noreferrer" aria-label="Envoyer le défi sur WhatsApp">WhatsApp</a>`] : []),
-      ...(d.from === me?.id || c.admin ? [`<button type="button" data-duel="${d.id}" data-do="cancel">${d.answer === 'no' ? 'Effacer' : 'Annuler'}</button>`] : []),
+      ...(d.from === me?.id || c.admin ? [`<button type="button" data-duel="${d.id}" data-do="cancel" class="x" aria-label="Annuler le défi" title="Annuler le défi">${crossIcon}</button>`] : []),
     ];
     return `<li class="duel ${my(d) ? 'mine' : ''}"><span class="faces">${mascot(d.from)}${mascot(d.to)}</span><div class="stack"><p><strong>${side(d, d.from, d.mate)}</strong> ${d.pairs ? 'défient' : 'défie'} <strong>${side(d, d.to, d.toMate)}</strong><br><span class="small soft">${d.pairs ? '2 contre 2' : '1 contre 1'}, ${left}${state}</span></p>
       ${d.to === me?.id && !d.answer && d.pairs ? `<label class="small">Mon partenaire<select data-mate="${d.id}">${mateOptions(c, [d.from, d.to, d.mate])}</select></label>` : ''}${buttons.length ? `<div class="row">${buttons.join('')}</div>` : ''}</div></li>`;

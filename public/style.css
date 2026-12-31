@@ -158,3 +158,4 @@ dialog .played { color: inherit; }
 /* Défis */
 .duel { display: grid; grid-template-columns: auto 1fr; gap: .8rem; align-items: start; } .duel { gap: .7rem .8rem; } .duel > .stack { display: contents; } .duel .row, .duel label { grid-column: 1 / -1; } .duel .row { gap: .5rem; } .duel .faces .mascot { width: 2.3rem; } .duels label[hidden] { display: none; }
 .duel.mine { background: var(--tint); border-radius: 14px; padding: .8rem; } .duel .btn, .duel button { min-height: 42px; padding: .35rem .9rem; font-size: .95rem; } .duels details .list { margin-top: .6rem; }
+.duel .x { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; margin-left: auto; }
