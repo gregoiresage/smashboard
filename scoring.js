@@ -173,7 +173,7 @@ export const BADGES = [
   ['chasseur', 'Chasseur de têtes', 'Battre # adversaires différents', [5, 10, 20, 30]],
   ['geant', 'Tueur de géants', 'Gagner # fois avec 30 % de chances ou moins', [1, 5, 10, 25]],
   ['defi', 'Relève le gant', 'Jouer # défis', [1, 5, 15, 30]],
-  ['duel', 'Fine lame', 'Gagner # défis', [1, 5, 10, 20]],
+  ['duel', 'Fine raquette', 'Gagner # défis', [1, 5, 10, 20]],
   ['couronne', 'Tête couronnée', 'Prendre # fois la couronne du terrain', [1, 3, 10, 25]],
   ['serieS', 'As du simple', 'Gagner # simples de suite', [3, 5, 8, 12]],
   ['serieD', 'As du double', 'Gagner # doubles de suite', [3, 5, 8, 12]],

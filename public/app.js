@@ -271,7 +271,7 @@ const duelInfo = () => infoButton('duels', 'Comment marchent les défis ?') + in
   [racketsIcon, 'Lancer', `Depuis la fiche d’un joueur, à 1 contre 1 ou 2 contre 2. Pas plus de ${DUEL_MAX} à la fois.`],
   ['🏸', 'Jouer', 'Le défi est relevé dès que vous déclarez un match l’un contre l’autre. À 2 contre 2, chacun vient avec le partenaire de son choix. Le bouton ✓ ouvre la déclaration du match, ✕ annule le défi.'],
   ['⏳', `${DUEL_DAYS} jours`, 'Passé ce délai, le défi disparaît, sans pénalité.'],
-  ['🏅', 'À gagner', 'Deux badges, « Relève le gant » et « Fine lame ». Le match rapporte ses points habituels.'],
+  ['🏅', 'À gagner', 'Deux badges, « Relève le gant » et « Fine raquette ». Le match rapporte ses points habituels.'],
   ['👀', 'Entre vous', 'Vous êtes seuls tous les deux à voir un défi en cours.'],
 ]);
 const mateOptions = (c, not) => `<option value="">À trouver</option>${c.players.filter((p) => p.active && !not.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}`;
@@ -752,7 +752,7 @@ function points() {
       <p>Un match compté à moitié (voir « Toujours les mêmes ? ») ne consomme pas de bonus. Il ne compte pas non plus comme exploit ni comme défaite pour en gagner un.</p></section>
     <section class="card stack" id="regles-defis"><h2>Les défis</h2><p>Ouvre la fiche d’un joueur et défie-le, à 1 contre 1 ou à 2 contre 2. Vous êtes seuls tous les deux à voir le défi, sur le classement et sur vos fiches, et vous avez ${DUEL_DAYS} jours pour le jouer. S’il n’est pas joué, il disparaît sans pénalité.</p>
       <p>À 2 contre 2, chacun amène son partenaire. Il est relevé par le premier match déclaré ensuite où les deux joueurs du défi sont <strong>dans des camps opposés</strong>, quels que soient les partenaires.</p>
-      <p>Un défi ne rapporte pas de points en plus, mais il fait avancer deux badges : « Relève le gant » et « Fine lame ». Seuls les deux joueurs du défi les gagnent, pas leurs partenaires. Chacun peut avoir lancé ${DUEL_MAX} défis en même temps.</p></section>
+      <p>Un défi ne rapporte pas de points en plus, mais il fait avancer deux badges : « Relève le gant » et « Fine raquette ». Seuls les deux joueurs du défi les gagnent, pas leurs partenaires. Chacun peut avoir lancé ${DUEL_MAX} défis en même temps.</p></section>
     <section class="card stack" id="regles-couronne"><h2>Roi ou reine du terrain</h2><p>Une seule couronne circule dans le club. Bats la personne qui la porte, en simple, en double ou en mixte, et elle est à toi. Le premier vainqueur de la saison la prend.</p>
       <p>Tant que tu gagnes, tu gardes la couronne. À 2 contre 2 aussi : elle ne passe jamais à ton partenaire, même s’il est moins bien classé que toi.</p>
       <p>Si une paire bat le roi ou la reine, la couronne va à un seul des deux vainqueurs : le moins bien classé, d’après sa cote dans la discipline jouée. À cote égale, elle va à celui qui l’a portée le moins longtemps cette saison.</p>
