@@ -414,6 +414,7 @@ test('parcours complet', async (t) => {
   assert.equal((await yann('GET', at + '/ffbad/roster')).players[2].minor, 'yes', 'ancienne liste relue');
   // un mineur ne peut être ajouté d'aucune façon, même par le créateur
   await db.execute("UPDATE roster SET category='Min2' WHERE ffbad_id='72'");
+  assert.deepEqual((await yann('GET', at + '/ffbad/roster')).players.map((p) => p.name), ['Luc TEST', 'Eva TEST', 'Zoé TEST'], 'mineurs en fin de liste');
   const count = async () => (await yann('GET', at)).players.length, before72 = await count();
   assert.equal((await yann('POST', at + '/ffbad/players', { ffbad_id: '72' })).status, 403);
   assert.equal((await guest('POST', at + '/ffbad/players', { ffbad_id: '72' })).status, 403);

@@ -249,7 +249,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     let club = await getClub(id);
     if (!club.ffbad_code) fail(400, 'Le créateur doit d’abord enregistrer le code FFBaD du club.');
     if (!club.roster_at) { await syncRoster(Number(id), club.ffbad_code).catch(offline); club = await getClub(id); }
-    const read = () => all('SELECT ffbad_id,licence,name,gender,series,category FROM roster WHERE club_id=?', id);
+    const read = () => all('SELECT ffbad_id,licence,name,gender,category FROM roster WHERE club_id=?', id);
     let list = await read();
     // liste enregistrée avant l'ajout des catégories d'âge : relue une fois
     if (list.some((p) => p.category == null)) { await preload(id); [club, list] = await Promise.all([getClub(id), read()]); }
@@ -696,7 +696,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const { at, num, list } = await roster(params[0]);
       await linkByName(params[0]);
       const have = new Set((await all('SELECT licence FROM players WHERE club_id=? AND active=1 AND licence IS NOT NULL', params[0])).map((p) => p.licence));
-      return { at, num, players: list.map(({ ffbad_id, licence, name, series, category }) => ({ ffbad_id, name, series: JSON.parse(series), minor: minorOf(category), known: have.has(licence) })) };
+      return { at, num, players: list.map(({ ffbad_id, licence, name, category }) => ({ ffbad_id, name, minor: minorOf(category), known: have.has(licence) })).sort((a, b) => (a.minor === 'yes') - (b.minor === 'yes')) }; // les mineurs, qu'on ne peut pas ajouter, à la fin
     }],
 
     ['POST', /^\/api\/clubs\/(\d+)\/ffbad\/sync$/, 'admin', async ({ params }) => {

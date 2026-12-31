@@ -77,7 +77,6 @@ const cotesFields = (p) => `
   <p class="soft small">Ses cotes figurent sur <a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener">MyFFBaD</a>. Une case vide prend la cote la plus basse, ou 400 s’il n’y en a aucune.</p>`;
 
 const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const seriesOf = (p) => esc(p.series.map((s) => s || 'NC').join(' / '));
 /** Page du club sur MyFFBaD ; la recherche par sigle tant que son numéro n'est pas connu. */
 const clubLink = (num, code) => (num ? `https://www.myffbad.fr/club/${encodeURIComponent(num)}` : `https://www.myffbad.fr/recherche/club?${new URLSearchParams({ search: code })}`);
 const minorTag = (p) => (p.minor === 'yes' ? ' <span class="minor">Mineur</span>' : p.minor === 'maybe' ? ' <span class="minor maybe">Junior, peut-être mineur</span>' : '');
@@ -95,7 +94,7 @@ async function bindFinder(c, pick, { known = false, link = false } = {}) {
     // un mineur ne peut pas être ajouté ; relier une fiche qui existe déjà reste possible
     const barred = (p) => p.minor === 'yes' && !p.known && !link;
     info.textContent = found.length ? plural(found.length, 'joueur') + (found.some(barred) ? '. Les joueurs mineurs ne peuvent pas être ajoutés.' : '') : `Personne à ce nom dans la liste du club sur MyFFBaD. Nouveau licencié ? ${c.admin ? 'Resynchronise la liste dans les réglages.' : 'Demande au créateur du club de resynchroniser la liste.'}`;
-    out.innerHTML = found.map((p) => `<li class="row between"><span><strong>${esc(p.name)}</strong>${minorTag(p)}<br><span class="small soft">${seriesOf(p)}</span></span>${p.known && !known ? '<span class="small soft">Déjà ajouté</span>' : `<button type="button" ${barred(p) ? 'disabled' : `data-hit="${esc(p.ffbad_id)}"`}>${out.dataset.action}</button>`}</li>`).join('');
+    out.innerHTML = found.map((p) => `<li class="row between"><span><strong>${esc(p.name)}</strong>${minorTag(p)}</span>${p.known && !known ? '<span class="small soft">Déjà ajouté</span>' : `<button type="button" ${barred(p) ? 'disabled' : `data-hit="${esc(p.ffbad_id)}"`}>${out.dataset.action}</button>`}</li>`).join('');
   };
   input.addEventListener('input', show);
   out.addEventListener('click', async (e) => {
@@ -671,7 +670,7 @@ function settings({ c, body, reload }) {
     const ages = [n('yes') && plural(n('yes'), 'mineur'), n('maybe') && `${plural(n('maybe'), 'junior')} de moins de 19 ans, donc peut-être mineur${n('maybe') > 1 ? 's' : ''}`].filter(Boolean);
     if (ages.length) $('#rosterInfo').textContent += ` À noter : ${ages.join(' et ')}.`;
     $('#rosterList').innerHTML = left.length ? `<form class="stack"><h3>En ajouter plusieurs</h3><p class="soft small">Les joueurs mineurs ne peuvent pas être ajoutés. Préviens les joueurs, et les parents des juniors qui n’ont pas encore 18 ans. Les cotes seront lues au premier match de chacun.</p><div class="row"><button type="button" data-all="1">Tout cocher</button><button type="button" data-all="">Tout décocher</button></div>
-      <ul class="list roster">${left.map((p) => `<li><label><input type="checkbox" value="${esc(p.ffbad_id)}" ${p.minor === 'yes' ? 'disabled' : ''}><span>${esc(p.name)} <span class="small soft">${seriesOf(p)}</span>${minorTag(p)}</span></label></li>`).join('')}</ul><p class="error" role="alert"></p><button class="primary">Ajouter les joueurs cochés</button></form>` : '';
+      <ul class="list roster">${left.map((p) => `<li><label><input type="checkbox" value="${esc(p.ffbad_id)}" ${p.minor === 'yes' ? 'disabled' : ''}><span>${esc(p.name)}${minorTag(p)}</span></label></li>`).join('')}</ul><p class="error" role="alert"></p><button class="primary">Ajouter les joueurs cochés</button></form>` : '';
     onClick('[data-all]', (x) => $$('.roster input:enabled').forEach((i) => (i.checked = !!x.dataset.all)));
     if (left.length) onSubmit($('#rosterList form'), async () => {
       const r = await api('POST', `/clubs/${c.id}/ffbad/import`, { ids: $$('.roster input:checked').map((i) => i.value) });
