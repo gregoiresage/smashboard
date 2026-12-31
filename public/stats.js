@@ -18,7 +18,7 @@ function calendar({ from, today, days }) {
   const names = [[0, 'lun.'], [2, 'mer.'], [4, 'ven.'], [6, 'dim.']].map(([i, d]) => `<text x="0" y="${TOP + i * STEP + 10}">${d}</text>`).join('');
   const count = Object.keys(days).length;
   return `<div class="cal" tabindex="0" role="group" aria-label="Calendrier des matchs, à faire défiler"><svg viewBox="0 0 ${LEFT + 53 * STEP} ${TOP + 7 * STEP}" role="img" aria-label="${count} jour${count > 1 ? 's' : ''} avec des matchs sur les 12 derniers mois">${months}${names}${cells}</svg></div>
-    <div class="row between small soft"><p id="day">Touchez un jour pour voir ses matchs.</p><span class="scale" aria-hidden="true">Moins ${[0, 1, 2, 3, 4].map((l) => `<svg viewBox="0 0 12 12"><rect class="l${l}" width="12" height="12" rx="3"/></svg>`).join('')} Plus</span></div>`;
+    <div class="row between small soft"><p id="day">Touche un jour pour voir ses matchs.</p><span class="scale" aria-hidden="true">Moins ${[0, 1, 2, 3, 4].map((l) => `<svg viewBox="0 0 12 12"><rect class="l${l}" width="12" height="12" rx="3"/></svg>`).join('')} Plus</span></div>`;
 }
 
 /** Barres horizontales : [[libellé en HTML, valeur]]. */

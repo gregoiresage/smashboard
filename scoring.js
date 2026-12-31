@@ -42,7 +42,7 @@ export function validSet([a, b], target = 21) {
 export function setError([a, b], target = 21) {
   if (validSet([a, b], target)) return '';
   const cap = FORMATS[target], hi = Math.max(a, b), lo = Math.min(a, b);
-  if (!Number.isInteger(a) || !Number.isInteger(b) || lo < 0) return 'Indiquez des nombres entiers.';
+  if (!Number.isInteger(a) || !Number.isInteger(b) || lo < 0) return 'Indique des nombres entiers.';
   if (hi < target) return `Le vainqueur du set doit avoir au moins ${target} points.`;
   if (hi > cap) return `Un set s’arrête à ${cap} points au maximum.`;
   if (hi - lo < 2) return `Il faut 2 points d’écart, sauf à ${cap}-${cap - 1}.`;
@@ -72,9 +72,9 @@ export const lossPoints = (tookSet) => (tookSet ? 10 : 5);
  * Ils ne changent que les points de ce joueur, et n'ont pas d'effet sur un match compté à moitié.
  */
 export const BOOSTS = [
-  { id: 'feu', icon: '🔥', name: 'Volant en feu', effect: 'Points doublés si vous gagnez.', gain: 'Jouer 3 semaines de suite' },
-  { id: 'quitte', icon: '🎲', name: 'Quitte ou double', effect: 'Points triplés si vous gagnez, zéro si vous perdez.', gain: 'Gagner avec 30 % de chances ou moins' },
-  { id: 'filet', icon: '🛡️', name: 'Filet de sécurité', effect: 'Si vous perdez, vous marquez comme pour une victoire, avec 30 points au maximum.', gain: 'Perdre 3 matchs de suite' },
+  { id: 'feu', icon: '🔥', name: 'Volant en feu', effect: 'Points doublés si tu gagnes.', gain: 'Jouer 3 semaines de suite' },
+  { id: 'quitte', icon: '🎲', name: 'Quitte ou double', effect: 'Points triplés si tu gagnes, zéro si tu perds.', gain: 'Gagner avec 30 % de chances ou moins' },
+  { id: 'filet', icon: '🛡️', name: 'Filet de sécurité', effect: 'Si tu perds, tu marques comme pour une victoire, avec 30 points au maximum.', gain: 'Perdre 3 matchs de suite' },
 ];
 export const BOOST_MAX = 200; // points d'un match, bonus compris
 export const BOOST_STOCK = 2; // bonus en réserve
@@ -159,14 +159,14 @@ export const BADGES = [
   ['bout', 'Au bout du suspense', 'Gagner un set 21-20, le score maximal'],
   ['eclair', 'Éclair', 'Gagner un set en laissant 5 points ou moins'],
   ['roue', 'Roue de vélo', 'Gagner un set 15-0'],
-  ['revanche', 'La revanche', 'Battre un joueur qui vous avait battu la fois d’avant'],
+  ['revanche', 'La revanche', 'Battre un joueur qui t’avait battu la fois d’avant'],
   ['bete', 'Bête noire vaincue', 'Battre un joueur après 3 défaites de suite contre lui'],
   ['gloire', 'Jour de gloire', 'Gagner 3 matchs le même jour'],
   ['triathlon', 'Triathlon', 'Jouer un simple, un double et un mixte le même jour'],
   ['complet', 'Touche-à-tout', 'Gagner en simple, en double et en mixte'],
   ['duo', 'Duo de choc', 'Gagner 5 matchs avec le même partenaire'],
   ['rois', 'Faiseur de rois', 'Gagner avec 5 partenaires différents'],
-  ['ascenseur', 'Ascenseur', 'Gagner en paire avec un partenaire coté au moins 300 points de moins que vous'],
+  ['ascenseur', 'Ascenseur', 'Gagner en paire avec un partenaire coté au moins 300 points de moins que toi'],
   ['coeur', 'Cœur vaillant', 'Perdre 5 matchs de suite et revenir jouer'],
   ['presque', 'Si près du but', 'Perdre 20-21 au set décisif'],
 ].map(([id, name, how, tiers]) => ({ id, name, how, tiers }));

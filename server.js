@@ -51,7 +51,7 @@ const cote = (v) => {
   return n;
 };
 const profile = (b) => {
-  if (b.gender !== 'F' && b.gender !== 'H') fail(400, 'Choisissez le tableau : femme ou homme.');
+  if (b.gender !== 'F' && b.gender !== 'H') fail(400, 'Choisis le tableau : femme ou homme.');
   // Une cote manquante prend la plus basse des cotes connues, sinon le joueur passerait à tort pour un débutant.
   const given = [b.cote_s, b.cote_d, b.cote_m].filter((v) => v != null && v !== '').map(cote);
   const low = given.length ? Math.min(...given) : rules.COTE_MIN;
@@ -208,7 +208,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     return ['UPDATE players SET ffbad_id=?,cote_s=?,cote_d=?,cote_m=?,verified=1,cote_at=?,at_s=NULL,at_d=NULL,at_m=NULL WHERE id=?',
       ref.ffbad_id, r?.s || low, r?.d || low, r?.m || low, at, playerId];
   }
-  const offline = (e) => { if (e.status) throw e; console.error('joueurs :', e.message); fail(502, 'MyFFBaD ne répond pas. Réessayez dans quelques minutes.'); };
+  const offline = (e) => { if (e.status) throw e; console.error('joueurs :', e.message); fail(502, 'MyFFBaD ne répond pas. Réessaie dans quelques minutes.'); };
   const nameKey = (n) => n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ');
   /** Relie les anciennes fiches sans licence dont le nom désigne une seule personne de la liste du club : la licence n'est jamais saisie. */
   async function linkByName(clubId) {
@@ -311,7 +311,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const recent = (key) => (hits.get(key) || []).filter((t) => Date.now() - t < 15 * 60e3);
   const hit = (key) => { if (hits.size > 5000) hits.clear(); hits.set(key, [...recent(key), Date.now()]); };
   const unhit = (key) => hits.set(key, recent(key).slice(0, -1));
-  const limit = (key, max) => { if (recent(key).length >= max) fail(429, 'Trop de tentatives. Réessayez dans 15 minutes.'); };
+  const limit = (key, max) => { if (recent(key).length >= max) fail(429, 'Trop de tentatives. Réessaie dans 15 minutes.'); };
 
   async function needPassword(club, body, ip) {
     const key = `admin:${club.id}:${ip}`, total = `admin:${club.id}`;
@@ -339,12 +339,12 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
   const isSuper = (req) => { const t = superToken(req); return superOn && !!t && supers.get(sha(t)) > Date.now(); };
   const superCookie = (res, token, age) => res.setHeader('Set-Cookie', `super=${token}; HttpOnly; SameSite=Strict; Path=/api/super; Max-Age=${age}${production ? '; Secure' : ''}`);
   const findReset = async (token) => (await one('SELECT r.token,r.club_id,c.name FROM resets r JOIN clubs c ON c.id=r.club_id WHERE r.token=? AND r.expires>?', sha(String(token || '')), Date.now()))
-    || fail(404, 'Ce lien n’est plus valable. Demandez-en un nouveau.');
+    || fail(404, 'Ce lien n’est plus valable. Demandes-en un nouveau.');
 
   /** Numéro MyFFBaD du club qui porte ce sigle : le code étant définitif, on refuse une faute de frappe. */
   const ffbadNumOf = async (code) => {
     let list;
-    try { list = await ffbad.searchClubs(code); } catch { fail(502, 'MyFFBaD ne répond pas : impossible de vérifier ce code. Réessayez plus tard.'); }
+    try { list = await ffbad.searchClubs(code); } catch { fail(502, 'MyFFBaD ne répond pas : impossible de vérifier ce code. Réessaie plus tard.'); }
     return (list.find((c) => c.ffbad_code === code) || fail(404, `Aucun club ne porte le code ${code} sur MyFFBaD.`)).ffbad_id;
   };
 
@@ -373,7 +373,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     const size = body.a?.length === 2 ? 2 : 1; // la discipline n'est pas demandée : elle se déduit des joueurs
     const side = async (ids) => {
       if (!Array.isArray(ids) || ids.length !== size) fail(400, `Il faut ${size} joueur${size > 1 ? 's' : ''} de chaque côté.`);
-      return Promise.all(ids.map(async (id) => (await getPlayer(id, club.id)) || fail(400, 'Choisissez tous les joueurs.')));
+      return Promise.all(ids.map(async (id) => (await getPlayer(id, club.id)) || fail(400, 'Choisis tous les joueurs.')));
     };
     const A = await side(body.a), B = await side(body.b), ids = [...A, ...B].map((p) => p.id);
     if (new Set(ids).size !== ids.length) fail(400, 'Un joueur ne peut apparaître qu’une fois.');
@@ -387,7 +387,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     for (const p of [...A, ...B]) {
       const given = body.cotes?.[p.id];
       if (given == null || given === '') {
-        if (!(p[at] ?? p.cote_at) && !old) fail(400, session.admin ? `La cote de ${rules.splitName(p.name)[0]} n’est pas encore connue : indiquez-la sur sa fiche.` : `La cote de ${rules.splitName(p.name)[0]} n’est pas encore connue. Le créateur du club doit l’indiquer sur sa fiche.`);
+        if (!(p[at] ?? p.cote_at) && !old) fail(400, session.admin ? `La cote de ${rules.splitName(p.name)[0]} n’est pas encore connue : indique-la sur sa fiche.` : `La cote de ${rules.splitName(p.name)[0]} n’est pas encore connue. Le créateur du club doit l’indiquer sur sa fiche.`);
         continue;
       }
       if (!session.admin) fail(403, 'Seul le créateur du club peut modifier les cotes.');
@@ -430,9 +430,9 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
 
     ['POST', /^\/api\/clubs$/, null, async ({ body, res, ip }) => {
       limit('create:' + ip, 10);
-      const ffbadCode = ffbadCodeOf(body.ffbad_code) || fail(400, 'Choisissez votre club dans les résultats de la recherche.');
+      const ffbadCode = ffbadCodeOf(body.ffbad_code) || fail(400, 'Choisis ton club dans les résultats de la recherche.');
       let list;
-      try { list = await ffbad.searchClubs(ffbadCode); } catch { fail(502, 'MyFFBaD ne répond pas. Réessayez dans quelques minutes.'); }
+      try { list = await ffbad.searchClubs(ffbadCode); } catch { fail(502, 'MyFFBaD ne répond pas. Réessaie dans quelques minutes.'); }
       const info = list.find((c) => c.ffbad_code === ffbadCode) || fail(404, 'Club introuvable sur MyFFBaD.');
       const pass = await newPassword(body.password);
       const key = clubKey(info.name, info.postcode);
@@ -475,7 +475,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['PATCH', /^\/api\/clubs\/(\d+)$/, 'admin', async ({ params, body }) => {
       // définitif : on ne peut que compléter un club créé sans code (MyFFBaD était en panne), une seule fois
       if ((await getClub(params[0])).ffbad_code) fail(403, FIXED_CODE);
-      const code = ffbadCodeOf(body.ffbad_code) || fail(400, 'Indiquez le code FFBaD du club.');
+      const code = ffbadCodeOf(body.ffbad_code) || fail(400, 'Indique le code FFBaD du club.');
       const num = await ffbadNumOf(code);
       if (await one('SELECT 1 FROM clubs WHERE ffbad_code=?', code)) fail(409, 'Un autre club utilise déjà ce code.');
       const set = await db.execute({ sql: 'UPDATE clubs SET ffbad_code=?,ffbad_num=?,roster_at=NULL WHERE id=? AND ffbad_code IS NULL', args: [code, num, params[0]] });
@@ -496,7 +496,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['POST', /^\/api\/clubs\/(\d+)\/season$/, 'admin', async ({ params, body }) => {
       const [start, end] = [body.start, body.end].map((v) => {
         const s = String(v || ''), d = new Date(`2025-${s}T00:00:00Z`); // année sans 29 février
-        if (!/^\d\d-\d\d$/.test(s) || Number.isNaN(+d) || d.toISOString().slice(5, 10) !== s) fail(400, 'Cette date n’existe pas tous les ans. Vérifiez le jour et le mois.');
+        if (!/^\d\d-\d\d$/.test(s) || Number.isNaN(+d) || d.toISOString().slice(5, 10) !== s) fail(400, 'Cette date n’existe pas tous les ans. Vérifie le jour et le mois.');
         return s;
       });
       const days = (Date.parse(`${end < start ? 2026 : 2025}-${end}`) - Date.parse(`2025-${start}`)) / DAY + 1;
@@ -522,7 +522,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const club = await getClub(params[0]);
       if (!superOn) fail(503, 'La récupération n’est pas encore activée sur ce site.');
       limit('lost:' + ip, 3);
-      const row = [str(body.name, 'Votre nom', 60, 2), str(body.contact, 'E-mail ou téléphone', 120, 5), str(body.message, 'Message', 1000)];
+      const row = [str(body.name, 'Ton nom', 60, 2), str(body.contact, 'E-mail ou téléphone', 120, 5), str(body.message, 'Message', 1000)];
       if ((await one('SELECT COUNT(*) n FROM support WHERE club_id=?', club.id)).n >= 10) fail(429, 'Des demandes sont déjà en attente pour ce club.');
       hit('lost:' + ip);
       await run('INSERT INTO support(club_id,name,contact,body,created_at) VALUES(?,?,?,?,?)', club.id, ...row, Date.now());
@@ -537,7 +537,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const reset = await findReset(body.token), pass = await newPassword(body.password);
       // usage unique, même si le lien est ouvert deux fois en même temps
       const used = await db.execute({ sql: 'DELETE FROM resets WHERE token=?', args: [reset.token] });
-      if (!used.rowsAffected) fail(404, 'Ce lien a déjà servi. Demandez-en un nouveau.');
+      if (!used.rowsAffected) fail(404, 'Ce lien a déjà servi. Demandes-en un nouveau.');
       await batch([
         ['UPDATE clubs SET admin_pass=? WHERE id=?', pass, reset.club_id],
         ['DELETE FROM sessions WHERE club_id=? AND admin=1', reset.club_id],
@@ -601,7 +601,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const club = await getClub(params[0]);
       limit('msg:' + ip, 5);
       await run('INSERT INTO messages(club_id,name,contact,body,created_at) VALUES(?,?,?,?,?)', club.id,
-        str(body.name, 'Votre nom', 60, 2), str(body.contact, 'E-mail ou téléphone', 120, 5), str(body.message, 'Message', 1000), Date.now());
+        str(body.name, 'Ton nom', 60, 2), str(body.contact, 'E-mail ou téléphone', 120, 5), str(body.message, 'Message', 1000), Date.now());
       hit('msg:' + ip);
       return {};
     }],
@@ -692,7 +692,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     }],
 
     ['POST', /^\/api\/clubs\/(\d+)\/ffbad\/sync$/, 'admin', async ({ params }) => {
-      const key = 'sync:' + params[0], code = (await getClub(params[0])).ffbad_code || fail(400, 'Enregistrez d’abord le code FFBaD du club.');
+      const key = 'sync:' + params[0], code = (await getClub(params[0])).ffbad_code || fail(400, 'Enregistre d’abord le code FFBaD du club.');
       limit(key, 6); hit(key);
       await syncRoster(Number(params[0]), code).catch(offline);
       return {};
@@ -701,7 +701,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['POST', /^\/api\/clubs\/(\d+)\/ffbad\/import$/, 'admin', async ({ params, body }) => {
       const clubId = params[0], wanted = new Set(Array.isArray(body.ids) ? body.ids.map(String) : []);
       const list = (await roster(clubId)).list.filter((p) => wanted.has(p.ffbad_id));
-      if (!list.length) fail(400, 'Cochez au moins un joueur.');
+      if (!list.length) fail(400, 'Coche au moins un joueur.');
       const known = await all('SELECT id,name,licence FROM players WHERE club_id=? AND active=1', clubId);
       const queries = [];
       for (const p of list) {
@@ -767,7 +767,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
 
     ['POST', /^\/api\/clubs\/(\d+)\/matches$/, 'member', async ({ params, body, session }) => {
       const club = await getClub(params[0]);
-      const author = (await getPlayer(body.me, club.id)) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
+      const author = (await getPlayer(body.me, club.id)) || fail(400, 'Choisis d’abord ton nom dans la liste.');
       const { row, updates } = await readMatch(club, body, session);
       const [saved] = await batch([['INSERT INTO matches(disc,a1,a2,b1,b2,sets,target,winner,prob_a,played_at,cotes,women,club_id,author,session,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         ...row, club.id, author.name, session.token, Date.now()], ...updates]);
@@ -781,7 +781,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       const key = 'boost:' + session.token;
       limit(key, 40); hit(key);
       const club = await getClub(params[0]), dates = seasonOf(club);
-      const me = (await getPlayer(body.me, club.id)) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
+      const me = (await getPlayer(body.me, club.id)) || fail(400, 'Choisis d’abord ton nom dans la liste.');
       if (seasonAt(dates).over) fail(400, 'La saison est terminée : les bonus reviennent à la prochaine.');
       const mine = boostsOf(me.id, await loadMatches(club.id), await armedIn(club.id), dates);
       if (mine.armed && mine.armed.at <= Date.now() - rules.BOOST_LOCK && !session.admin) fail(403, 'Ce bonus est activé depuis plus de 10 minutes : il sera joué au prochain match.');
@@ -797,13 +797,13 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['POST', /^\/api\/clubs\/(\d+)\/duels$/, 'member', async ({ params, body, session }) => {
       const key = 'duel:' + session.token;
       limit(key, 30); hit(key);
-      const me = (await getPlayer(body.me, params[0])) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
+      const me = (await getPlayer(body.me, params[0])) || fail(400, 'Choisis d’abord ton nom dans la liste.');
       const to = (await getPlayer(body.to, params[0])) || fail(400, 'Joueur introuvable.');
-      if (to.id === me.id) fail(400, 'Vous ne pouvez pas vous défier vous-même.');
+      if (to.id === me.id) fail(400, 'Tu ne peux pas te défier toi-même.');
       const pairs = !!body.pairs, mate = pairs && body.mate ? await duelMate(body.mate, params[0], [me.id, to.id]) : null;
       const open = await openDuels(params[0], await loadMatches(params[0])), between = open.filter((d) => d.pairs === pairs && [d.from, d.to].includes(me.id) && [d.from, d.to].includes(to.id));
       if (between.some((d) => d.answer !== 'no')) fail(400, 'Il y a déjà un défi en cours entre vous dans ce format.');
-      if (open.filter((d) => d.from === me.id && d.answer !== 'no').length >= rules.DUEL_MAX) fail(400, `Vous avez déjà ${rules.DUEL_MAX} défis en cours. Jouez-en un ou annulez-le.`);
+      if (open.filter((d) => d.from === me.id && d.answer !== 'no').length >= rules.DUEL_MAX) fail(400, `Tu as déjà ${rules.DUEL_MAX} défis en cours. Joues-en un ou annule-le.`);
       await batch([
         ...between.map((d) => ['DELETE FROM duels WHERE id=?', d.id]), // un refus précédent
         ['INSERT INTO duels(club_id,from_id,to_id,pairs,mate_id,created_at) VALUES(?,?,?,?,?,?)', params[0], me.id, to.id, pairs ? 1 : 0, mate, Date.now()],
@@ -845,7 +845,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
     ['POST', /^\/api\/clubs\/(\d+)\/matches\/(\d+)\/reaction$/, 'member', async ({ params, body, session }) => {
       const key = 'react:' + session.token;
       limit(key, 100); hit(key);
-      const me = (await getPlayer(body.me, params[0])) || fail(400, 'Choisissez d’abord votre nom dans la liste.');
+      const me = (await getPlayer(body.me, params[0])) || fail(400, 'Choisis d’abord ton nom dans la liste.');
       const m = (await one('SELECT id FROM matches WHERE id=? AND club_id=?', params[1], params[0])) || fail(404, 'Match introuvable.');
       if (body.kind && !rules.REACTIONS.some(([id]) => id === body.kind)) fail(400, 'Réaction inconnue.');
       await batch([
@@ -897,9 +897,9 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
         const m = method === req.method && re.exec(url.pathname);
         if (!m) continue;
         const params = m.slice(1).map(Number);
-        if (access === 'super' && !isSuper(req)) fail(401, 'Connectez-vous en super admin.');
+        if (access === 'super' && !isSuper(req)) fail(401, 'Connecte-toi en super admin.');
         const session = access && access !== 'super' ? await sessionFor(req, params[0]) : null;
-        if (access && access !== 'super' && !session) fail(401, 'Entrez le code du club pour continuer.');
+        if (access && access !== 'super' && !session) fail(401, 'Entre le code du club pour continuer.');
         if (access === 'admin' && !session.admin) fail(403, 'Réservé au créateur du leaderboard.');
         const body = method === 'GET' ? {} : await readBody(req);
         return send(200, await handler({ params, query: url.searchParams, body, session, req, res, ip: clientIp(req) }));
@@ -907,7 +907,7 @@ export async function createApp({ url = 'file:data/smashboard.db', authToken, cl
       fail(404, 'Page introuvable.');
     } catch (e) {
       if (!e.status) console.error(e);
-      if (!res.headersSent) send(e.status || 500, { error: e.status ? e.message : 'Erreur du serveur. Réessayez.', ...e.extra });
+      if (!res.headersSent) send(e.status || 500, { error: e.status ? e.message : 'Erreur du serveur. Réessaie.', ...e.extra });
     }
   });
   return { server, db };

@@ -45,7 +45,7 @@ const setMe = (id, p) => (p ? localStorage.setItem('me' + id, p) : localStorage.
 async function api(method, path, body) {
   let res;
   try { res = await fetch('/api' + path, { method, headers: body || method !== 'GET' ? { 'Content-Type': 'application/json' } : {}, body: method === 'GET' ? undefined : JSON.stringify(body || {}) }); }
-  catch { throw new Error('Connexion impossible. Vérifiez votre réseau.'); }
+  catch { throw new Error('Connexion impossible. Vérifie ton réseau.'); }
   const data = await res.json().catch(() => ({ error: 'Réponse illisible du serveur.' }));
   if (!res.ok) throw Object.assign(new Error(data.error), data);
   return data;
@@ -94,7 +94,7 @@ async function bindFinder(c, pick, { known = false, link = false } = {}) {
     const words = plain(input.value).split(/\s+/).filter(Boolean), found = list.filter((p) => words.every((w) => plain(p.name).includes(w)));
     // un mineur ne peut pas être ajouté ; relier une fiche qui existe déjà reste possible
     const barred = (p) => p.minor === 'yes' && !p.known && !link;
-    info.textContent = found.length ? plural(found.length, 'joueur') + (found.some(barred) ? '. Les joueurs mineurs ne peuvent pas être ajoutés.' : '') : `Personne à ce nom dans la liste du club sur MyFFBaD. Nouveau licencié ? ${c.admin ? 'Resynchronisez la liste dans les réglages.' : 'Demandez au créateur du club de resynchroniser la liste.'}`;
+    info.textContent = found.length ? plural(found.length, 'joueur') + (found.some(barred) ? '. Les joueurs mineurs ne peuvent pas être ajoutés.' : '') : `Personne à ce nom dans la liste du club sur MyFFBaD. Nouveau licencié ? ${c.admin ? 'Resynchronise la liste dans les réglages.' : 'Demande au créateur du club de resynchroniser la liste.'}`;
     out.innerHTML = found.map((p) => `<li class="row between"><span><strong>${esc(p.name)}</strong>${minorTag(p)}<br><span class="small soft">${seriesOf(p)}</span></span>${p.known && !known ? '<span class="small soft">Déjà ajouté</span>' : `<button type="button" ${barred(p) ? 'disabled' : `data-hit="${esc(p.ffbad_id)}"`}>${out.dataset.action}</button>`}</li>`).join('');
   };
   input.addEventListener('input', show);
@@ -115,7 +115,7 @@ async function home() {
   const { clubs } = await api('GET', '/me');
   main.innerHTML = `
     <div class="hero"><div class="stack"><h1>Qui règne sur le gymnase ?</h1>
-      <p>Le leaderboard des clubs de badminton. Défiez les joueurs de votre club, faites tomber les mieux classés et collectionnez les badges.</p></div>${mascot(1, { crown: true })}</div>
+      <p>Le leaderboard des clubs de badminton. Défie les joueurs de ton club, fais tomber les mieux classés et collectionne les badges.</p></div>${mascot(1, { crown: true })}</div>
     ${clubs.length ? `<section class="card stack"><h2>Mes clubs</h2><ul class="list">${clubs.map((c) => `<li class="row between"><span><strong>${esc(c.name)}</strong> <span class="soft">${esc(c.city)}</span></span><a class="btn" href="#/club/${c.id}">Ouvrir</a></li>`).join('')}</ul></section>` : ''}
     <div class="grid2">
       <form id="join" class="card stack"><h2>J’ai le code du club</h2>
@@ -129,10 +129,10 @@ async function home() {
   onSubmit($('#search'), async ({ q }) => {
     const { results, source } = await api('GET', '/search?q=' + encodeURIComponent(q));
     $('#results').innerHTML = `<div class="card stack"><h2>${results.length ? 'Clubs trouvés' : 'Aucun club trouvé'}</h2>
-      ${source ? '' : '<p class="error">MyFFBaD ne répond pas. Seuls les clubs déjà créés ici sont affichés : pour créer le vôtre, réessayez dans quelques minutes.</p>'}
+      ${source ? '' : '<p class="error">MyFFBaD ne répond pas. Seuls les clubs déjà créés ici sont affichés : pour créer le tien, réessaie dans quelques minutes.</p>'}
       <ul class="list">${results.map((c, i) => `<li class="row between"><span><strong>${esc(c.name)}</strong><br><span class="soft small">${esc(c.postcode)} ${esc(c.city)}${c.ffbad_code ? `, ${esc(c.ffbad_code)}` : ''}</span></span>
         ${c.club_id ? `<a class="btn" href="#/club/${c.club_id}">Rejoindre</a>` : `<button data-new="${i}">Créer le leaderboard</button>`}</li>`).join('')}</ul>
-      <p class="soft small">Votre club n’apparaît pas ? Essayez son nom complet, sa ville ou son sigle FFBaD, comme ABC35.</p></div>`;
+      <p class="soft small">Ton club n’apparaît pas ? Essaie son nom complet, sa ville ou son sigle FFBaD, comme ABC35.</p></div>`;
     onClick('[data-new]', (b) => { draft = results[b.dataset.new]; location.hash = '#/creer'; });
   });
 }
@@ -142,7 +142,7 @@ function create() {
   if (!draft) { location.replace('#/'); return; }
   main.innerHTML = `<form class="card stack"><h1>Créer le leaderboard</h1>
     <p><strong>${esc(draft.name)}</strong>, ${esc(draft.postcode)} ${esc(draft.city)}</p>
-    <label>Mot de passe créateur<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum. Il ouvre les réglages du club sur un autre appareil. Notez-le : en cas de perte, il faut écrire au responsable du site.</small></label>
+    <label>Mot de passe créateur<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum. Il ouvre les réglages du club sur un autre appareil. Note-le : en cas de perte, il faut écrire au responsable du site.</small></label>
     <p class="error" role="alert"></p><button class="primary">Créer le leaderboard</button></form>`;
   onSubmit($('form'), async (f) => {
     try {
@@ -189,8 +189,8 @@ async function club(id, tab = '', arg) {
 function gate(c) {
   main.innerHTML = `<div class="stack"><h1>${esc(c.name)}</h1><p class="soft">${esc(c.city)}, ${plural(c.count, 'joueur')}. Ce club a déjà son leaderboard.</p></div>
     <div class="grid2"><form id="join" class="card stack"><h2>Rejoindre avec le code</h2><label>Code du club<input class="code" name="code" required autocomplete="off" placeholder="ABCD-2345"></label><p class="error" role="alert"></p><button class="primary">Entrer dans le club</button></form>
-    <form id="contact" class="card stack"><h2>Contacter le créateur</h2><label>Votre nom<input name="name" required minlength="2" maxlength="60"></label><label>E-mail ou téléphone<input name="contact" required minlength="5" maxlength="120"><small>Pour que le créateur puisse vous répondre.</small></label>
-      <label>Message<textarea name="message" required maxlength="1000" rows="3">Bonjour, je joue au club. Pouvez-vous m’envoyer le code ?</textarea></label><p class="error" role="alert"></p><button>Envoyer le message</button></form></div>
+    <form id="contact" class="card stack"><h2>Contacter le créateur</h2><label>Ton nom<input name="name" required minlength="2" maxlength="60"></label><label>E-mail ou téléphone<input name="contact" required minlength="5" maxlength="120"><small>Pour que le créateur puisse te répondre.</small></label>
+      <label>Message<textarea name="message" required maxlength="1000" rows="3">Bonjour, je joue au club. Tu peux m’envoyer le code ?</textarea></label><p class="error" role="alert"></p><button>Envoyer le message</button></form></div>
     <details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form>${lostForm}</details>`;
   onSubmit($('#join'), async (f) => { const { id } = await api('POST', '/join', f); if (id === c.id) route(); else location.hash = `#/club/${id}`; });
   onSubmit($('#contact'), async (f) => { await api('POST', `/clubs/${c.id}/contact`, f); $('#contact').innerHTML = '<h2>Message envoyé</h2><p>Le créateur le verra dans ses réglages.</p>'; });
@@ -198,9 +198,9 @@ function gate(c) {
   bindLost(c);
 }
 const newPassField = '<label>Nouveau mot de passe<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>10 caractères minimum.</small></label>';
-const lostForm = `<details class="lost"><summary>J’ai perdu mon mot de passe</summary><form id="lost" class="stack"><p class="soft small">Écrivez au responsable du site. Il vérifiera que vous gérez bien ce club, puis vous enverra un lien pour choisir un nouveau mot de passe.</p><label>Votre nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label><label>E-mail ou téléphone<input name="contact" required minlength="5" maxlength="120"></label>
-  <label>Votre rôle dans le club<textarea name="message" required maxlength="1000" rows="3" placeholder="Président, entraîneur… et comment le vérifier"></textarea></label><p class="error" role="alert"></p><button>Envoyer la demande</button></form></details>`;
-const bindLost = (c) => { if ($('#lost')) onSubmit($('#lost'), async (f) => { await api('POST', `/clubs/${c.id}/lost`, f); $('#lost').innerHTML = '<p><strong>Demande envoyée.</strong> Le responsable du site vous répondra au contact indiqué.</p>'; }); };
+const lostForm = `<details class="lost"><summary>J’ai perdu mon mot de passe</summary><form id="lost" class="stack"><p class="soft small">Écris au responsable du site. Il vérifiera que tu gères bien ce club, puis t’enverra un lien pour choisir un nouveau mot de passe.</p><label>Ton nom<input name="name" required minlength="2" maxlength="60" autocomplete="name"></label><label>E-mail ou téléphone<input name="contact" required minlength="5" maxlength="120"></label>
+  <label>Ton rôle dans le club<textarea name="message" required maxlength="1000" rows="3" placeholder="Président, entraîneur… et comment le vérifier"></textarea></label><p class="error" role="alert"></p><button>Envoyer la demande</button></form></details>`;
+const bindLost = (c) => { if ($('#lost')) onSubmit($('#lost'), async (f) => { await api('POST', `/clubs/${c.id}/lost`, f); $('#lost').innerHTML = '<p><strong>Demande envoyée.</strong> Le responsable du site te répondra au contact indiqué.</p>'; }); };
 const adminFields = '<label>Mot de passe créateur<input name="password" type="password" required autocomplete="current-password"></label><p class="error" role="alert"></p><button>Ouvrir l’accès créateur</button>';
 
 function whoAmI(c, leave) {
@@ -208,7 +208,7 @@ function whoAmI(c, leave) {
   const go = () => { if (leave || fresh) location.hash = `#/club/${c.id}${fresh ? '/reglages' : ''}`; else route(); };
   main.innerHTML = `<div class="stack"><h1>C’est qui, la future légende ?</h1><p class="soft">${esc(c.name)}. Cet appareil s’en souviendra.</p></div>
     <div class="${list.length ? 'grid2' : 'stack'}">${list.length ? `<form id="pick" class="card stack"><h2>Je suis déjà dans la liste</h2><label>Mon nom<select name="p" required><option value="">Choisir</option>${list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="primary">C’est moi</button></form>` : ''}
-    <div class="card stack"><div class="stack" id="find"><h2>${list.length ? 'Je n’y suis pas' : 'Trouvez votre nom'}</h2>${finder(c, 'C’est moi')}</div></div></div>
+    <div class="card stack"><div class="stack" id="find"><h2>${list.length ? 'Je n’y suis pas' : 'Trouve ton nom'}</h2>${finder(c, 'C’est moi')}</div></div></div>
     ${c.admin ? '<div class="row"><button id="watch">Je ne joue pas, je gère le club</button></div>' : ''}`;
   bindFinder(c, async (p) => { const { id } = await addFromFfbad(c.id, p); setMe(c.id, id); go(); }, { known: true });
   if (list.length) onSubmit($('#pick'), async ({ p }) => { setMe(c.id, p); go(); });
@@ -304,7 +304,7 @@ function duelCard(ctx, p) {
   const form = !me || mine ? '' : `<form id="defy" class="stack"><div class="seg sizes" role="group" aria-label="Nombre de joueurs">${[['', 'S', '1 contre 1'], ['2', 'D', '2 contre 2']].map(([k, d, l]) => `<button type="button" data-pairs="${k}" aria-pressed="${!k}">${discIcon(d)}<span>${l}</span></button>`).join('')}</div>
     <label id="mate" hidden>Mon partenaire<select name="mate">${mateOptions(c, [me.id, p.id])}</select><small>${esc(p.name)} choisira le sien.</small></label><p class="error" role="alert"></p><div class="row"><button class="primary">Lancer le défi</button></div></form>`;
   if (!list && !form && !mine) return '';
-  return `<section class="card stack duels" id="duels"><h2>⚔️ ${form ? `Défier ${esc(p.name)}` : 'Mes défis'}</h2>${duelInfo()}${list || (mine ? `<p class="soft">Aucun défi en cours. Pour en lancer un, ouvrez la fiche d’un <a href="#/club/${c.id}/joueurs">joueur</a>.</p>` : '')}${form}</section>`;
+  return `<section class="card stack duels" id="duels"><h2>⚔️ ${form ? `Défier ${esc(p.name)}` : 'Mes défis'}</h2>${duelInfo()}${list || (mine ? `<p class="soft">Aucun défi en cours. Pour en lancer un, ouvre la fiche d’un <a href="#/club/${c.id}/joueurs">joueur</a>.</p>` : '')}${form}</section>`;
 }
 /** Face-à-face animé au lancement d'un défi. Il se ferme tout seul, ou d'un toucher ; rien si les animations sont réduites. */
 function clash(me, p) {
@@ -321,7 +321,7 @@ function bindDefy({ c, me, reload }, p) {
   if (!$('#defy')) return;
   let pairs = false;
   $$('[data-pairs]').forEach((b) => b.addEventListener('click', () => { pairs = !!b.dataset.pairs; $$('[data-pairs]').forEach((x) => x.setAttribute('aria-pressed', x === b)); $('#mate').hidden = !pairs; }));
-  onSubmit($('#defy'), async (f) => { await api('POST', `/clubs/${c.id}/duels`, { me: me.id, to: p.id, pairs, mate: f.mate }); clash(me, p); toast(`${p.name} est au défi ! Vous avez ${DUEL_DAYS} jours.`); await reload(); });
+  onSubmit($('#defy'), async (f) => { await api('POST', `/clubs/${c.id}/duels`, { me: me.id, to: p.id, pairs, mate: f.mate }); clash(me, p); toast(`${p.name} est au défi ! Tu as ${DUEL_DAYS} jours.`); await reload(); });
 }
 const duelLine = (m, byId) => (m.duels || []).map((d) => `<span class="played">⚔️ Défi relevé : ${esc(byId.get(d.from).name)} contre ${esc(byId.get(d.to).name)}</span>`).join('');
 
@@ -331,7 +331,7 @@ function board({ c, me, byId, body, reload }) {
   ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
   const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}${armedIcon(p)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
-  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Vous avez ${me.boosts.stock.length} bonus à jouer` : 'Vous avez un bonus à jouer'}</strong><br><span class="small">Activez-le avant votre prochain match.</span></span></a>` : ''}${duels ? `<section class="card stack duels"><h2>⚔️ Mes défis</h2>${duelInfo()}${duels}</section>` : ''}${filters(c)}
+  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Tu as ${me.boosts.stock.length} bonus à jouer` : 'Tu as un bonus à jouer'}</strong><br><span class="small">Active-le avant ton prochain match.</span></span></a>` : ''}${duels ? `<section class="card stack duels"><h2>⚔️ Mes défis</h2>${duelInfo()}${duels}</section>` : ''}${filters(c)}
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}<button type="button" id="share" aria-label="Partager le podium" title="Partager le podium">${shareIcon}</button></div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong>${armedIcon(p)} ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}`;
@@ -407,7 +407,7 @@ async function matches(ctx) {
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await again(`[data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`); });
   onClick('#mine', async () => { onlyMine = !onlyMine; await again('#mine'); });
   const { total: n, counts } = await matchFeed(ctx, box, { ...view, ...(onlyMine && me && { player: me.id }) });
-  const all = counts.S + counts.D + counts.M, mine = onlyMine && me ? ' avec vous' : '';
+  const all = counts.S + counts.D + counts.M, mine = onlyMine && me ? ' avec toi' : '';
   const parts = [[counts.S, 'simple'], [counts.D, 'double'], [counts.M, 'mixte']].filter(([k]) => k).map(([k, w]) => plural(k, w));
   total.innerHTML = view.disc ? `<strong>${plural(n, 'match')} en ${DISC[view.disc].toLowerCase()}</strong>${mine} ${when}${all ? `, sur ${all}` : ''}` : `<strong>${plural(n, 'match')}</strong>${mine} ${when}${parts.length > 1 ? ` : ${parts.join(', ')}` : ''}`;
   if (!n) box.innerHTML = `<div class="card who">${mascot(3)}<div class="stack"><h2>Silence dans le gymnase</h2><p class="soft">Aucun match à afficher avec ces choix. Qui se lance ?</p></div></div>`;
@@ -416,7 +416,7 @@ async function matches(ctx) {
 async function stats(ctx) {
   const { c, byId, body } = ctx, s = await api('GET', `/clubs/${c.id}/stats?${new URLSearchParams({ period: view.period })}`);
   const link = (id) => `<a href="#/club/${c.id}/joueur/${id}">${esc(byId.get(id)?.name ?? 'Ancien joueur')}</a>`;
-  const empty = `<div class="card who">${mascot(2)}<div class="stack"><h2>Rien à compter</h2><p class="soft">Aucun match sur cette période. Essayez-en une autre.</p></div></div>`;
+  const empty = `<div class="card who">${mascot(2)}<div class="stack"><h2>Rien à compter</h2><p class="soft">Aucun match sur cette période. Essaies-en une autre.</p></div></div>`;
   body.innerHTML = `<div class="row">${periods()}</div>${seasonNote(c)}${statsPage(s, { link, face: (id) => mascot(id), icon: discIcon, boosts: BOOSTS, empty })}`;
   bindStats(body);
   onClick('[data-k]', async (b) => { view.period = b.dataset.v; await stats(ctx); $(`[data-v="${b.dataset.v}"]`, body)?.focus({ preventScroll: true }); });
@@ -441,7 +441,7 @@ function player({ c, me, byId, body, reload }, pid) {
     ${p.medals.length ? `<section class="stack"><h2>${p.medals.length > 1 ? 'Médailles' : 'Médaille'} de saison</h2><ul class="badges">${p.medals.map((m) => `<li class="got">${podiumIcon(m.place)}<span><strong>${PODIUM[m.place]}</strong><span class="small">Saison ${m.season}, ${m.points.toLocaleString('fr-FR')} points</span></span></li>`).join('')}</ul></section>` : ''}
     <section class="stack"><h2>Badges : ${won(p.badges).length} sur ${BADGES.length}</h2>${badgeList(p.badges)}</section>
     <section class="stack"><h2>Derniers matchs</h2><div id="feed" class="stack"><p class="soft">Chargement des matchs…</p></div></section>
-    ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Reliez cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.full)}</section>` : ''}
+    ${p.active && !p.linked && (p === me || c.admin) ? `<section class="card stack" id="find"><h2>Cotes automatiques</h2><p class="soft small">Relie cette fiche à MyFFBaD : les cotes seront relues à chaque match.</p>${finder(c, 'Relier', p.full)}</section>` : ''}
     ${p.active && c.admin ? `<details class="card"><summary>Modifier les cotes</summary><form id="edit" class="stack">${cotesFields(p)}<p class="error" role="alert"></p><button>Enregistrer</button></form></details>` : ''}
     <div class="row">${p === me ? '<button id="switch">Ce n’est pas moi</button>' : ''}${c.admin && p.active ? '<button id="del" class="danger">Retirer du club</button>' : ''}</div>`;
   if ($('#find')) bindFinder(c, async (x) => { await addFromFfbad(c.id, x, p.id); toast('Fiche reliée à MyFFBaD.'); await reload(); }, { link: true });
@@ -453,7 +453,7 @@ function player({ c, me, byId, body, reload }, pid) {
   onClick('[data-boost]', async (b) => {
     const kind = b.dataset.boost;
     await api('POST', `/clubs/${c.id}/boost`, { me: p.id, kind });
-    toast(kind ? `${boost(kind).name} activé ! Vous avez 10 minutes pour changer d’avis.` : 'Bonus remis en réserve.');
+    toast(kind ? `${boost(kind).name} activé ! Tu as 10 minutes pour changer d’avis.` : 'Bonus remis en réserve.');
     await reload();
   });
   bindInfo();
@@ -466,14 +466,14 @@ async function matchForm({ c, me, byId, body }, mid) {
   const found = /^\d+$/.test(mid) ? await oneMatch(c.id, mid) : null, old = found?.canEdit ? found : null;
   const duel = !old && c.duels.find((d) => 'defi' + d.id === mid && [d.from, d.to].includes(me?.id)); // match d'un défi : les joueurs connus sont déjà choisis
   if (mid && !old && !duel) { body.innerHTML = `<p>${mid.startsWith('defi') ? 'Ce défi n’est plus en cours.' : 'Ce match n’est pas modifiable depuis cet appareil.'}</p>`; return; }
-  if (!me && !old) { body.innerHTML = `<p>Choisissez d’abord <a href="#/club/${c.id}/moi">votre nom</a>.</p>`; return; }
+  if (!me && !old) { body.innerHTML = `<p>Choisis d’abord <a href="#/club/${c.id}/moi">ton nom</a>.</p>`; return; }
   let pairs = old ? old.a.length === 2 : !!duel?.pairs, disc = old?.disc || 'S', women = 0, ready = true; // `ready` : assez de joueurs choisis pour connaître la discipline
   const detect = () => {
     const [a, b] = ['a', 'b'].map((s) => ids(s).map((i) => byId.get(i).gender));
     const size = pairs ? 2 : 1, full = a.length === size && b.length === size;
     ready = !pairs || full;
     ({ disc, women } = full ? matchKind(a, b) : { disc: pairs ? 'D' : 'S', women: 0 });
-    $('#kind').innerHTML = ready ? `${discIcon(disc)}<strong>${DISC[disc]}</strong>${women ? `<span class="small">Bonus féminin à ${women > 0 ? 'gauche' : 'droite'} : ${Math.abs(women) * WOMAN_BONUS} points de cote en moins dans le calcul.</span>` : ''}` : '<span class="small">Double ou mixte ? Choisissez les quatre joueurs, le site trouve tout seul.</span>';
+    $('#kind').innerHTML = ready ? `${discIcon(disc)}<strong>${DISC[disc]}</strong>${women ? `<span class="small">Bonus féminin à ${women > 0 ? 'gauche' : 'droite'} : ${Math.abs(women) * WOMAN_BONUS} points de cote en moins dans le calcul.</span>` : ''}` : '<span class="small">Double ou mixte ? Choisis les quatre joueurs, le site trouve tout seul.</span>';
   };
   const sel = duel ? { a1: duel.from, a2: duel.mate, b1: duel.to, b2: duel.toMate } : { a1: old?.a[0] ?? me.id, a2: old?.a[1], b1: old?.b[0], b2: old?.b[1] };
   const options = (v) => `<option value="">Choisir</option>` + c.players.filter((p) => p.active || p.id === v).map((p) => `<option value="${p.id}" ${p.id === v ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
@@ -512,17 +512,17 @@ async function matchForm({ c, me, byId, body }, mid) {
     list.forEach(read);
     rates();
     if (!old || !c.admin || !ready) { $('#cotes').innerHTML = ''; return; }
-    $('#cotes').innerHTML = `<div class="stack"><div><h2>Cotes en ${DISC[disc].toLowerCase()}</h2><p class="soft small">Changez une cote seulement si elle était fausse : les points du match seront recalculés.</p></div><ul class="list cotes">${list.map((i) => { const p = byId.get(i); return `<li>${mascot(i)}<strong>${esc(p.name)}</strong><input type="number" inputmode="numeric" min="400" max="4000" data-c="${i}" aria-label="Cote de ${esc(p.name)}" required value="${unknown(i) ? '' : coteOf(i)}"></li>`; }).join('')}</ul></div>`;
+    $('#cotes').innerHTML = `<div class="stack"><div><h2>Cotes en ${DISC[disc].toLowerCase()}</h2><p class="soft small">Change une cote seulement si elle était fausse : les points du match seront recalculés.</p></div><ul class="list cotes">${list.map((i) => { const p = byId.get(i); return `<li>${mascot(i)}<strong>${esc(p.name)}</strong><input type="number" inputmode="numeric" min="400" max="4000" data-c="${i}" aria-label="Cote de ${esc(p.name)}" required value="${unknown(i) ? '' : coteOf(i)}"></li>`; }).join('')}</ul></div>`;
     $$('[data-c]').forEach((x) => x.addEventListener('input', () => { typed[key(x.dataset.c)] = x.value || undefined; if (x.checkValidity()) { rates(); odds(); } }));
   };
   const odds = () => {
     const all = [...ids('a'), ...ids('b')], missing = all.filter(unknown), box = $('.odds');
     const [a, b] = ['a', 'b'].map((s) => ids(s).map(coteOf)), n = pairs ? 2 : 1;
     for (const s of ['a', 'b']) $(`#${s.toUpperCase()} .faces`).innerHTML = ids(s).map((i) => mascot(i)).join('');
-    if (a.length < n || b.length < n) { box.textContent = 'Qui s’y colle ? Choisissez les joueurs pour voir les pronostics.'; return; }
+    if (a.length < n || b.length < n) { box.textContent = 'Qui s’y colle ? Choisis les joueurs pour voir les pronostics.'; return; }
     if (missing.length) {
       const who = missing.map((i) => (c.admin && !old ? `<a href="#/club/${c.id}/joueur/${i}">${esc(byId.get(i).name)}</a>` : esc(byId.get(i).name))).join(', ');
-      box.innerHTML = reading.size ? 'Les bookmakers consultent MyFFBaD…' : `<span>Il manque une cote : ${who}.</span><span class="small">${old && c.admin ? 'Indiquez-la ci-dessous.' : c.admin ? 'Indiquez-la sur sa fiche avant de déclarer le match.' : 'Le créateur du club doit l’indiquer sur sa fiche avant de déclarer le match.'}</span>`;
+      box.innerHTML = reading.size ? 'Les bookmakers consultent MyFFBaD…' : `<span>Il manque une cote : ${who}.</span><span class="small">${old && c.admin ? 'Indique-la ci-dessous.' : c.admin ? 'Indique-la sur sa fiche avant de déclarer le match.' : 'Le créateur du club doit l’indiquer sur sa fiche avant de déclarer le match.'}</span>`;
       return;
     }
     const p = withBonus(winProbability(pairCote(a), pairCote(b)), women);
@@ -582,7 +582,7 @@ async function celebrate(before, matchId, meId) {
   const byId = new Map(c.players.map((p) => [p.id, p])), side = m.winner, winners = side === 'A' ? m.a : m.b;
   const chance = side === 'A' ? m.prob_a : 1 - m.prob_a, mine = [...m.a, ...m.b].includes(meId), won = winners.includes(meId);
   const title = chance <= 0.3 ? 'Hold-up !' : mine && !won ? 'Ouille !' : 'Smash !';
-  const line = mine && !won ? `La revanche est déjà dans l’air. ${pointsOf(m, meId) ? `Vous gagnez quand même +${pointsOf(m, meId)}.` : 'Quitte ou double… c’était quitte.'}` : chance <= 0.3 ? 'Personne ne l’avait vu venir.' : chance >= 0.75 ? 'Sans trembler.' : 'Quel match !';
+  const line = mine && !won ? `La revanche est déjà dans l’air. ${pointsOf(m, meId) ? `Tu gagnes quand même +${pointsOf(m, meId)}.` : 'Quitte ou double… c’était quitte.'}` : chance <= 0.3 ? 'Personne ne l’avait vu venir.' : chance >= 0.75 ? 'Sans trembler.' : 'Quel match !';
   const fresh = [...m.a, ...m.b].flatMap((id) => {
     const had = before.players.find((p) => p.id === id)?.badges || [];
     const level = (b) => had.find((x) => x.id === b.id)?.level || 0;
@@ -617,13 +617,13 @@ const PODIUM = [null, 'Médaille d’or', 'Médaille d’argent', 'Médaille de 
 const two = (n) => String(n).padStart(2, '0');
 function settings({ c, body, reload }) {
   const link = `${location.origin}/#/rejoindre/${c.code}`;
-  body.innerHTML = `<section class="card stack"><h2>Inviter les joueurs</h2><p>Partagez ce code ou le lien. Toute personne qui l’a peut voir le club et déclarer des matchs.</p><p class="code">${niceCode(c.code)}</p>
+  body.innerHTML = `<section class="card stack"><h2>Inviter les joueurs</h2><p>Partage ce code ou le lien. Toute personne qui l’a peut voir le club et déclarer des matchs.</p><p class="code">${niceCode(c.code)}</p>
       <div class="row"><button id="copy" class="primary">Copier le lien d’invitation</button>${c.admin ? '<button id="renew">Changer le code</button>' : ''}</div></section>
     ${c.admin ? `<section class="card stack"><h2>Messages reçus</h2>${c.messages.length ? `<ul class="list">${c.messages.map((m) => `<li class="stack"><p><strong>${esc(m.name)}</strong> <span class="soft small">${esc(m.contact)}, ${fmtDate(m.created_at)}</span></p><p>${esc(m.body)}</p><div><button data-msg="${m.id}">Supprimer</button></div></li>`).join('')}</ul>` : '<p class="soft">Aucun message.</p>'}</section>
     ${c.ffbad_code ? '' : `<form id="ffbad" class="card stack"><h2>Code FFBaD du club</h2><p>Il manque à ce club. C’est le sigle affiché sur MyFFBaD, comme ABC35. Il sert à charger la liste des joueurs.</p>
-      <label>Code<input name="ffbad_code" required maxlength="20" autocomplete="off" autocapitalize="characters"><small>Vérifiez-le bien : une fois enregistré, il ne peut plus être changé.</small></label><p class="error" role="alert"></p>
+      <label>Code<input name="ffbad_code" required maxlength="20" autocomplete="off" autocapitalize="characters"><small>Vérifie-le bien : une fois enregistré, il ne peut plus être changé.</small></label><p class="error" role="alert"></p>
       <div><button>Enregistrer le code</button></div></form>`}
-    ${c.ffbad_code ? `<section class="card stack"><h2>Joueurs du club sur MyFFBaD</h2><p>Code FFBaD : <strong>${esc(c.ffbad_code)}</strong>. <a id="ffbadClub" href="${esc(clubLink(c.ffbad_num, c.ffbad_code))}" target="_blank" rel="noopener noreferrer">Voir le club sur MyFFBaD</a></p><p id="rosterInfo" aria-live="polite">Chargement de la liste du club…</p><div><button id="sync">Resynchroniser la liste</button></div><p class="soft small">Resynchronisez après une nouvelle licence ou un départ. Les joueurs déjà ajoutés et leurs matchs ne changent pas.</p><div id="rosterList"></div></section>` : ''}`
+    ${c.ffbad_code ? `<section class="card stack"><h2>Joueurs du club sur MyFFBaD</h2><p>Code FFBaD : <strong>${esc(c.ffbad_code)}</strong>. <a id="ffbadClub" href="${esc(clubLink(c.ffbad_num, c.ffbad_code))}" target="_blank" rel="noopener noreferrer">Voir le club sur MyFFBaD</a></p><p id="rosterInfo" aria-live="polite">Chargement de la liste du club…</p><div><button id="sync">Resynchroniser la liste</button></div><p class="soft small">Resynchronise après une nouvelle licence ou un départ. Les joueurs déjà ajoutés et leurs matchs ne changent pas.</p><div id="rosterList"></div></section>` : ''}`
     : `<details class="card"><summary>Je suis le créateur</summary><form id="admin" class="stack">${adminFields}</form>${lostForm}</details>`}
     ${c.admin ? `<form id="season" class="card stack"><h2>Dates de la saison</h2><p class="soft small">Les matchs joués en dehors, l’été par exemple, restent enregistrés et comptent pour les badges et les autres périodes, mais pas pour le classement de la saison ni pour les titres. Un changement recalcule aussi les saisons passées.</p>
       <div class="grid2">${[['start', 'Premier jour'], ['end', 'Dernier jour']].map(([k, l]) => `<fieldset><legend>${l}</legend><div class="row"><select name="${k}_d" aria-label="${l} : jour">${Array.from({ length: 31 }, (_, i) => `<option value="${two(i + 1)}" ${c.season[k].slice(3) === two(i + 1) ? 'selected' : ''}>${i ? i + 1 : '1er'}</option>`).join('')}</select><select name="${k}_m" aria-label="${l} : mois">${Array.from({ length: 12 }, (_, i) => `<option value="${two(i + 1)}" ${c.season[k].slice(0, 2) === two(i + 1) ? 'selected' : ''}>${new Date(Date.UTC(2025, i, 1)).toLocaleDateString('fr-FR', { timeZone: 'UTC', month: 'long' })}</option>`).join('')}</select></div></fieldset>`).join('')}</div>
@@ -636,10 +636,10 @@ function settings({ c, body, reload }) {
     await api('DELETE', `/clubs/${c.id}`, f);
     setMe(c.id, null); location.hash = '#/'; toast('Le club et ses données sont supprimés.');
   });
-  onClick('#copy', async () => { try { await navigator.clipboard.writeText(link); toast('Lien copié.'); } catch { prompt('Copiez ce lien :', link); } });
+  onClick('#copy', async () => { try { await navigator.clipboard.writeText(link); toast('Lien copié.'); } catch { prompt('Copie ce lien :', link); } });
   onClick('#renew', async () => { if (!confirm('Changer le code ? Tous les joueurs devront entrer le nouveau.')) return; await api('POST', `/clubs/${c.id}/code`); toast('Nouveau code actif.'); await reload(); });
   onClick('[data-msg]', async (b) => { if (!confirm('Supprimer ce message ?')) return; await api('DELETE', `/clubs/${c.id}/messages/${b.dataset.msg}`); await reload(); });
-  onClick('#leave', async () => { if (!confirm(c.admin ? 'Oublier ce club ? Il faudra votre mot de passe créateur pour revenir aux réglages.' : 'Oublier ce club ? Il faudra le code pour revenir.')) return; await api('POST', `/clubs/${c.id}/leave`); setMe(c.id, null); location.hash = '#/'; });
+  onClick('#leave', async () => { if (!confirm(c.admin ? 'Oublier ce club ? Il faudra ton mot de passe créateur pour revenir aux réglages.' : 'Oublier ce club ? Il faudra le code pour revenir.')) return; await api('POST', `/clubs/${c.id}/leave`); setMe(c.id, null); location.hash = '#/'; });
   if ($('#admin')) onSubmit($('#admin'), async (f) => { await api('POST', `/clubs/${c.id}/admin`, f); await reload(); });
   bindLost(c);
   if ($('#season')) onSubmit($('#season'), async (f) => { await api('POST', `/clubs/${c.id}/season`, { start: `${f.start_m}-${f.start_d}`, end: `${f.end_m}-${f.end_d}` }); toast('Dates enregistrées, classement recalculé.'); await reload(); });
@@ -652,7 +652,7 @@ function settings({ c, body, reload }) {
     const n = (k) => list.filter((p) => p.minor === k).length;
     const ages = [n('yes') && plural(n('yes'), 'mineur'), n('maybe') && `${plural(n('maybe'), 'junior')} de moins de 19 ans, donc peut-être mineur${n('maybe') > 1 ? 's' : ''}`].filter(Boolean);
     if (ages.length) $('#rosterInfo').textContent += ` À noter : ${ages.join(' et ')}.`;
-    $('#rosterList').innerHTML = left.length ? `<form class="stack"><h3>En ajouter plusieurs</h3><p class="soft small">Les joueurs mineurs ne peuvent pas être ajoutés. Prévenez les joueurs, et les parents des juniors qui n’ont pas encore 18 ans. Les cotes seront lues au premier match de chacun.</p><div class="row"><button type="button" data-all="1">Tout cocher</button><button type="button" data-all="">Tout décocher</button></div>
+    $('#rosterList').innerHTML = left.length ? `<form class="stack"><h3>En ajouter plusieurs</h3><p class="soft small">Les joueurs mineurs ne peuvent pas être ajoutés. Préviens les joueurs, et les parents des juniors qui n’ont pas encore 18 ans. Les cotes seront lues au premier match de chacun.</p><div class="row"><button type="button" data-all="1">Tout cocher</button><button type="button" data-all="">Tout décocher</button></div>
       <ul class="list roster">${left.map((p) => `<li><label><input type="checkbox" value="${esc(p.ffbad_id)}" ${p.minor === 'yes' ? 'disabled' : ''}><span>${esc(p.name)} <span class="small soft">${seriesOf(p)}</span>${minorTag(p)}</span></label></li>`).join('')}</ul><p class="error" role="alert"></p><button class="primary">Ajouter les joueurs cochés</button></form>` : '';
     onClick('[data-all]', (x) => $$('.roster input:enabled').forEach((i) => (i.checked = !!x.dataset.all)));
     if (left.length) onSubmit($('#rosterList form'), async () => {
@@ -671,7 +671,7 @@ function settings({ c, body, reload }) {
 function infos() {
   main.innerHTML = `<h1>Informations légales et données personnelles</h1>
     <section class="card stack"><h2>Éditeur</h2><p>Smashboard est édité à titre non professionnel par un particulier. Le site n’est pas officiel et n’a aucun lien avec la FFBaD.</p>
-      <p>Pour une question sur le site : <a href="https://github.com/gregoiresage/smashboard/issues" target="_blank" rel="noopener">page du projet sur GitHub</a>. Cette page est publique : n’y écrivez aucune information personnelle.</p></section>
+      <p>Pour une question sur le site : <a href="https://github.com/gregoiresage/smashboard/issues" target="_blank" rel="noopener">page du projet sur GitHub</a>. Cette page est publique : n’y écris aucune information personnelle.</p></section>
     <section class="card stack"><h2>Hébergement</h2><p>Site : Render Services, Inc., 525 Brannan Street, Suite 300, San Francisco, CA 94107, États-Unis. Téléphone : +1 415-319-8186.</p><p>Base de données : <a href="https://turso.tech" target="_blank" rel="noopener">Turso</a>, qui fait partie de Supabase.</p></section>
     <section class="card stack"><h2>Données enregistrées</h2><ul>
       <li>Joueurs : nom, tableau (femme ou homme), cotes et, si le joueur est relié à MyFFBaD, numéro de licence.</li>
@@ -683,41 +683,41 @@ function infos() {
     <section class="card stack"><h2>Qui les voit</h2><p>Les noms, cotes et résultats des joueurs ajoutés sont visibles par toute personne qui a le code du club. Le numéro de licence n’est pas affiché, mais il figure dans l’adresse du lien vers la fiche MyFFBaD du joueur. Un membre peut partager une image du podium, avec le prénom et les points des trois premiers : elle est créée sur son appareil, et le site n’en garde pas de copie. Les messages ne sont affichés qu’au créateur. Les demandes de mot de passe perdu ne sont affichées qu’à l’éditeur du site. Sans code, on voit seulement le nom du club, sa ville et son nombre de joueurs. L’éditeur du site voit la liste des clubs, peut réinitialiser l’accès créateur d’un club ou supprimer un club, et a un accès technique à la base.</p>
       <p>Render et Turso traitent ces données pour héberger le site. Ce sont des sociétés étrangères : des données peuvent être traitées hors de l’Union européenne.</p></section>
     <section class="card stack"><h2>Durée et suppression</h2><p>Les données restent jusqu’à leur suppression. Un joueur, ou ses parents s’il est mineur, peut demander au créateur du club de le consulter, le corriger ou le retirer : son nom et sa licence sont alors effacés, et ses matchs restent sous « Ancien joueur ».</p>
-      <p>Pour écrire au créateur sans avoir le code, ouvrez la page du club depuis la recherche. Le créateur peut aussi supprimer le club et toutes ses données dans les réglages. Une sauvegarde technique peut subsister environ un jour.</p>
-      <p>En cas de désaccord, vous pouvez vous adresser à la <a href="https://www.cnil.fr/fr/plaintes" target="_blank" rel="noopener">CNIL</a>.</p></section>
-    <section class="card stack"><h2>Cookies</h2><p>Un cookie par club garde votre accès pendant un an au plus (un autre, de 2 heures, sert au seul éditeur du site), et votre appareil retient le joueur choisi. Ils sont nécessaires au fonctionnement du site. « Oublier ce club sur cet appareil », dans les réglages, les efface.</p></section>`;
+      <p>Pour écrire au créateur sans avoir le code, ouvre la page du club depuis la recherche. Le créateur peut aussi supprimer le club et toutes ses données dans les réglages. Une sauvegarde technique peut subsister environ un jour.</p>
+      <p>En cas de désaccord, tu peux t’adresser à la <a href="https://www.cnil.fr/fr/plaintes" target="_blank" rel="noopener">CNIL</a>.</p></section>
+    <section class="card stack"><h2>Cookies</h2><p>Un cookie par club garde ton accès pendant un an au plus (un autre, de 2 heures, sert au seul éditeur du site), et ton appareil retient le joueur choisi. Ils sont nécessaires au fonctionnement du site. « Oublier ce club sur cet appareil », dans les réglages, les efface.</p></section>`;
 }
 
 // ---------- Navigation ----------
 /** Règles du jeu. Les chiffres viennent des mêmes fonctions que le calcul réel. */
 function points() {
   const pct = (p) => `${Math.round(p * 100)} %`;
-  const rows = [[-300, '300 de moins que vous'], [-100, '100 de moins'], [0, 'La même que vous'], [100, '100 de plus'], [300, '300 de plus'], [600, '600 de plus']]
+  const rows = [[-300, '300 de moins que toi'], [-100, '100 de moins'], [0, 'La même que toi'], [100, '100 de plus'], [300, '300 de plus'], [600, '600 de plus']]
     .map(([gap, label]) => { const p = winProbability(1000, 1000 + gap); return `<tr><td>${label}</td><td class="n">${pct(p)}</td><td class="n"><b>+${winPoints(p)}</b></td></tr>`; }).join('');
-  main.innerHTML = `<div class="hero"><div class="stack"><h1>Comment gagne-t-on des points ?</h1><p>Battez plus fort que vous, ça rapporte gros. Et même en perdant, on ne repart jamais les mains vides.</p></div>${mascot(1, { crown: true })}</div>
-    <section class="card stack"><h2>Si vous gagnez : de ${winPoints(1)} à ${winPoints(0)} points</h2><p>Avant le match, le site compare les cotes FFBaD des deux camps et estime vos chances. Les points suivent ces chances : ${winPoints(0.5)} points à chances égales, et <strong>deux fois moins de chances, c’est deux fois plus de points</strong>. Le maximum, ${winPoints(0)} points, est atteint à 10 % de chances ou moins.</p>
-      <table><thead><tr><th>Cote de l’adversaire</th><th class="n">Vos chances</th><th class="n">Victoire</th></tr></thead><tbody>${rows}</tbody></table></section>
-    <section class="card stack"><h2>Si vous perdez : ${lossPoints(false)} ou ${lossPoints(true)} points</h2><p>${lossPoints(false)} points pour avoir joué, ${lossPoints(true)} si vous avez pris un set. On ne perd jamais de points.</p></section>
-    <form class="card stack" id="sim"><h2>Faites le test</h2><div class="grid2"><label>Ma cote<input name="a" type="number" inputmode="numeric" min="400" max="4000" value="1000" required></label><label>Cote de l’adversaire<input name="b" type="number" inputmode="numeric" min="400" max="4000" value="1200" required></label></div>
+  main.innerHTML = `<div class="hero"><div class="stack"><h1>Comment gagne-t-on des points ?</h1><p>Bats plus fort que toi, ça rapporte gros. Et même en perdant, on ne repart jamais les mains vides.</p></div>${mascot(1, { crown: true })}</div>
+    <section class="card stack"><h2>Si tu gagnes : de ${winPoints(1)} à ${winPoints(0)} points</h2><p>Avant le match, le site compare les cotes FFBaD des deux camps et estime tes chances. Les points suivent ces chances : ${winPoints(0.5)} points à chances égales, et <strong>deux fois moins de chances, c’est deux fois plus de points</strong>. Le maximum, ${winPoints(0)} points, est atteint à 10 % de chances ou moins.</p>
+      <table><thead><tr><th>Cote de l’adversaire</th><th class="n">Tes chances</th><th class="n">Victoire</th></tr></thead><tbody>${rows}</tbody></table></section>
+    <section class="card stack"><h2>Si tu perds : ${lossPoints(false)} ou ${lossPoints(true)} points</h2><p>${lossPoints(false)} points pour avoir joué, ${lossPoints(true)} si tu as pris un set. On ne perd jamais de points.</p></section>
+    <form class="card stack" id="sim"><h2>Fais le test</h2><div class="grid2"><label>Ma cote<input name="a" type="number" inputmode="numeric" min="400" max="4000" value="1000" required></label><label>Cote de l’adversaire<input name="b" type="number" inputmode="numeric" min="400" max="4000" value="1200" required></label></div>
       <div class="court"><p class="odds" aria-live="polite"></p></div></form>
     <section class="card stack"><h2>À 2 contre 2</h2><p>Le site trouve la discipline d’après les joueurs : un <strong>double</strong> réunit quatre hommes ou quatre femmes, tout le reste est un <strong>mixte</strong>. La cote d’une paire est la moyenne des deux joueurs, dans la discipline jouée. Chaque joueur reçoit tous les points, ils ne sont pas partagés.</p></section>
     <section class="card stack"><h2>Matchs intergenres : le bonus féminin</h2><p>En simple comme en mixte, si un camp compte plus de femmes que celui d’en face, sa cote est baissée de ${WOMAN_BONUS} points par femme d’écart dans le calcul des chances. Une victoire lui rapporte donc plus, et rapporte moins à l’autre camp. Ces matchs portent une étiquette « intergenre » dans la liste. Points d’une victoire entre joueurs de même cote :</p>
       <table><thead><tr><th>Match</th><th class="n">Avec bonus</th><th class="n">En face</th></tr></thead><tbody>${[[0, 'Autant de femmes'], [1, 'Une femme de plus'], [2, 'Deux femmes de plus']].map(([n, l]) => { const p = withBonus(0.5, n); return `<tr><td>${l}</td><td class="n"><b>+${winPoints(p)}</b></td><td class="n"><b>+${winPoints(1 - p)}</b></td></tr>`; }).join('')}</tbody></table><p class="soft small">Ce bonus est une règle de Smashboard, pas de la FFBaD.</p></section>
-    <section class="card stack"><h2>Toujours les mêmes ?</h2><p>À partir du 3e match entre les mêmes joueurs, dans la même discipline et en moins de 7 jours, les points sont divisés par deux, pour les gagnants comme pour les perdants. Variez les adversaires !</p></section>
-    <section class="card stack" id="regles-bonus"><h2>Les bonus</h2><p>En jouant, vous gagnez des bonus à utiliser pour un match suivant. On les active depuis sa fiche, <strong>avant de jouer</strong>.</p>
+    <section class="card stack"><h2>Toujours les mêmes ?</h2><p>À partir du 3e match entre les mêmes joueurs, dans la même discipline et en moins de 7 jours, les points sont divisés par deux, pour les gagnants comme pour les perdants. Varie les adversaires !</p></section>
+    <section class="card stack" id="regles-bonus"><h2>Les bonus</h2><p>En jouant, tu gagnes des bonus à utiliser pour un match suivant. On les active depuis sa fiche, <strong>avant de jouer</strong>.</p>
       <ul class="list boosts">${BOOSTS.map((b) => `<li class="row"><span class="emoji">${b.icon}</span><span class="what"><strong>${b.name}</strong><br><span class="small">${b.effect}<br>À gagner : ${b.gain.replace(/^./, (x) => x.toLowerCase())}.</span></span></li>`).join('')}</ul>
       <p>Le bonus est joué au premier match déclaré au moins ${BOOST_LOCK / 6e4} minutes après son activation, et il est consommé même en cas de défaite. Pendant ces ${BOOST_LOCK / 6e4} minutes, on peut l’annuler. Tout le club voit les bonus activés.</p>
-      <p>Il ne change que vos points, pas ceux de votre partenaire ni de l’adversaire. Un match rapporte ${BOOST_MAX} points au maximum, bonus compris. On garde ${BOOST_STOCK} bonus en réserve au plus : quand elle est pleine, on n’en gagne pas d’autre. La réserve est remise à zéro à chaque saison.</p>
+      <p>Il ne change que tes points, pas ceux de ton partenaire ni de l’adversaire. Un match rapporte ${BOOST_MAX} points au maximum, bonus compris. On garde ${BOOST_STOCK} bonus en réserve au plus : quand elle est pleine, on n’en gagne pas d’autre. La réserve est remise à zéro à chaque saison.</p>
       <p>Un match compté à moitié (voir « Toujours les mêmes ? ») ne consomme pas de bonus. Il ne compte pas non plus comme exploit ni comme défaite pour en gagner un.</p></section>
-    <section class="card stack" id="regles-defis"><h2>Les défis</h2><p>Ouvrez la fiche d’un joueur et défiez-le, à 1 contre 1 ou à 2 contre 2. Vous êtes seuls tous les deux à voir le défi, sur le classement et sur vos fiches, et vous avez ${DUEL_DAYS} jours pour le jouer. S’il n’est pas joué, il disparaît sans pénalité.</p>
+    <section class="card stack" id="regles-defis"><h2>Les défis</h2><p>Ouvre la fiche d’un joueur et défie-le, à 1 contre 1 ou à 2 contre 2. Vous êtes seuls tous les deux à voir le défi, sur le classement et sur vos fiches, et vous avez ${DUEL_DAYS} jours pour le jouer. S’il n’est pas joué, il disparaît sans pénalité.</p>
       <p>À 2 contre 2, chacun amène son partenaire. Il est relevé par le premier match déclaré ensuite où les deux joueurs du défi sont <strong>dans des camps opposés</strong>, quels que soient les partenaires.</p>
       <p>Un défi ne rapporte pas de points en plus, mais il fait avancer deux badges : « Relève le gant » et « Fine lame ». Seuls les deux joueurs du défi les gagnent, pas leurs partenaires. Chacun peut avoir lancé ${DUEL_MAX} défis en même temps.</p></section>
-    <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même.</p><p>La saison va du 1er septembre au 30 juin, sauf si le créateur du club a choisi d’autres dates. Les matchs joués entre deux saisons rapportent aussi des points et des badges, mais ils ne comptent ni dans le classement « Saison » ni pour les titres.</p><p>Votre titre, lui, suit tous vos points de la saison, simple, double et mixte réunis. Il repart de zéro à chaque nouvelle saison. Pour devenir une légende, il faut jouer souvent toute la saison, et réussir quelques exploits.</p>
+    <section class="card stack"><h2>Et le classement ?</h2><p>On additionne les points de la période et de la discipline choisies. « Cette semaine » va du lundi matin au dimanche soir. À égalité, le meilleur taux de victoires passe devant à l’affichage, mais le rang reste le même.</p><p>La saison va du 1er septembre au 30 juin, sauf si le créateur du club a choisi d’autres dates. Les matchs joués entre deux saisons rapportent aussi des points et des badges, mais ils ne comptent ni dans le classement « Saison » ni pour les titres.</p><p>Ton titre, lui, suit tous tes points de la saison, simple, double et mixte réunis. Il repart de zéro à chaque nouvelle saison. Pour devenir une légende, il faut jouer souvent toute la saison, et réussir quelques exploits.</p>
       <table><thead><tr><th>Titre</th><th class="n">À partir de</th></tr></thead><tbody>${[...LEVELS].reverse().map(([min, name]) => `<tr><td>${name}</td><td class="n">${min.toLocaleString('fr-FR')} points</td></tr>`).join('')}</tbody></table></section>
     <section class="stack"><h2>Les médailles de saison</h2><p>Quand une saison se termine, les trois premiers du classement « Saison », toutes disciplines réunies, gagnent une médaille à garder sur leur fiche. À égalité de points, la médaille est la même. Il faut au moins trois joueurs classés.</p>
       <ul class="badges">${[1, 2, 3].map((k) => `<li class="got">${podiumIcon(k)}<span><strong>${PODIUM[k]}</strong><span class="small">Finir la saison ${['1er', '2e', '3e'][k - 1]}</span></span></li>`).join('')}</ul></section>
-    <section class="stack"><h2>Les badges à décrocher</h2><p>Ils ne donnent pas de points, juste la gloire. Tous vos matchs comptent, d’une saison à l’autre.</p><p>Quand une règle donne quatre nombres, le badge a quatre paliers : bronze, argent, or et diamant. Pour les semaines de suite, une semaine où personne du club ne joue ne casse pas votre série.</p>${badgeRules()}</section>
-    <section class="card stack"><h2>D’où viennent les chances ?</h2><p>La FFBaD indique qu’un écart de 100 points de cote donne 61 % de chances de gagner au mieux classé. Smashboard en déduit une courbe pour les autres écarts : c’est une estimation, pas la formule officielle. Les cotes utilisées sont celles du jour où le match est déclaré. Les points Smashboard ne changent rien à votre vrai classement.</p></section>`;
+    <section class="stack"><h2>Les badges à décrocher</h2><p>Ils ne donnent pas de points, juste la gloire. Tous tes matchs comptent, d’une saison à l’autre.</p><p>Quand une règle donne quatre nombres, le badge a quatre paliers : bronze, argent, or et diamant. Pour les semaines de suite, une semaine où personne du club ne joue ne casse pas ta série.</p>${badgeRules()}</section>
+    <section class="card stack"><h2>D’où viennent les chances ?</h2><p>La FFBaD indique qu’un écart de 100 points de cote donne 61 % de chances de gagner au mieux classé. Smashboard en déduit une courbe pour les autres écarts : c’est une estimation, pas la formule officielle. Les cotes utilisées sont celles du jour où le match est déclaré. Les points Smashboard ne changent rien à ton vrai classement.</p></section>`;
   const form = $('#sim'), show = () => {
     if (!form.checkValidity()) { $('.odds', form).textContent = 'Une cote va de 400 à 4000.'; return; }
     const p = winProbability(Number(form.a.value), Number(form.b.value));
@@ -731,8 +731,8 @@ function points() {
 /** Lien à usage unique envoyé par le super admin. */
 async function resetPage(token) {
   const { name } = await api('POST', '/reset/check', { token });
-  main.innerHTML = `<form class="card stack" id="reset"><h1>Nouveau mot de passe</h1><p>Pour l’accès créateur du club <strong>${esc(name)}</strong>.</p>${newPassField}<p class="soft small">Notez-le. Les anciens accès créateur seront coupés.</p><p class="error" role="alert"></p><button class="primary">Enregistrer et ouvrir le club</button></form>`;
-  onSubmit($('#reset'), async (f) => { const { id } = await api('POST', '/reset', { ...f, token }); toast('Mot de passe enregistré. Si besoin, changez aussi le code du club.'); location.replace(`#/club/${id}/reglages`); });
+  main.innerHTML = `<form class="card stack" id="reset"><h1>Nouveau mot de passe</h1><p>Pour l’accès créateur du club <strong>${esc(name)}</strong>.</p>${newPassField}<p class="soft small">Note-le. Les anciens accès créateur seront coupés.</p><p class="error" role="alert"></p><button class="primary">Enregistrer et ouvrir le club</button></form>`;
+  onSubmit($('#reset'), async (f) => { const { id } = await api('POST', '/reset', { ...f, token }); toast('Mot de passe enregistré. Si besoin, change aussi le code du club.'); location.replace(`#/club/${id}/reglages`); });
 }
 
 /** Page du responsable du site : dépanner ou supprimer un club, sans voir ses joueurs. */
@@ -746,7 +746,7 @@ async function superPage() {
   const { clubs, requests } = data;
   main.innerHTML = `<div class="row between"><h1>Super admin</h1><button id="out">Se déconnecter</button></div>
     <section class="card stack"><h2>Mots de passe perdus</h2>${requests.length ? `<ul class="list">${requests.map((r) => `<li class="stack"><p><strong>${esc(r.club)}</strong> <span class="soft small">${fmtDate(r.created_at)}</span></p><p>${esc(r.name)}, ${esc(r.contact)}</p><p>${esc(r.body)}</p><div><button data-done="${r.id}">Supprimer la demande</button></div></li>`).join('')}</ul>` : '<p class="soft">Aucune demande.</p>'}</section>
-    <section class="card stack"><h2>${plural(clubs.length, 'club')}</h2><p class="soft small">Avant d’envoyer un lien, vérifiez que la personne gère bien le club, par exemple avec le contact officiel affiché sur MyFFBaD. Ce lien donne tous les droits sur le club.</p>
+    <section class="card stack"><h2>${plural(clubs.length, 'club')}</h2><p class="soft small">Avant d’envoyer un lien, vérifie que la personne gère bien le club, par exemple avec le contact officiel affiché sur MyFFBaD. Ce lien donne tous les droits sur le club.</p>
       <ul class="list">${clubs.map((c) => `<li class="stack" data-club="${c.id}"><p><strong>${esc(c.name)}</strong><br><span class="soft small">${esc(c.postcode)} ${esc(c.city)}, créé le ${fmtDate(c.created_at)}. ${plural(c.players, 'joueur')}, ${plural(c.matches, 'match')}${c.last_match ? `, dernier le ${fmtDate(c.last_match)}` : ''}.</span></p>
         <div class="row"><button data-reset="${c.id}">Lien de réinitialisation</button><button data-wipe="${c.id}" class="danger">Supprimer le club</button>${c.ffbad_code ? `<a href="${esc(clubLink(c.ffbad_num, c.ffbad_code))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : ''}</div><div class="link"></div></li>`).join('')}</ul></section>`;
   onClick('#out', async () => { await api('POST', '/super/logout'); location.hash = '#/'; });
@@ -760,7 +760,7 @@ async function superPage() {
   });
   onClick('[data-wipe]', async (b) => {
     const club = clubs.find((c) => c.id === Number(b.dataset.wipe));
-    const name = prompt(`Supprimer définitivement ce club, ses joueurs et ses matchs ? Pour confirmer, tapez son nom :\n${club.name}`);
+    const name = prompt(`Supprimer définitivement ce club, ses joueurs et ses matchs ? Pour confirmer, tape son nom :\n${club.name}`);
     if (name == null) return;
     await api('DELETE', `/super/clubs/${club.id}`, { name }); toast('Club supprimé.'); await superPage();
   });
