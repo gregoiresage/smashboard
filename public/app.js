@@ -252,6 +252,23 @@ function boostCard(p, mine, admin) {
 /** Effet des bonus joués dans un match, une ligne par joueur. */
 const boostLines = (m, byId) => Object.entries(m.extra || {}).map(([id, extra]) => { const b = boost(m.boosts[id]), pts = pointsOf(m, Number(id)); return `<span class="played">${b.icon} ${b.name} de ${esc(byId.get(Number(id)).name)} : ${extra ? `+${pts} au lieu de +${pts - extra}` : 'sans effet cette fois'}</span>`; }).join('');
 
+/** Bouton ⓘ d'une carte et la popup qu'il ouvre : rows = [[icône, titre, texte]]. */
+const infoButton = (id, label) => `<button type="button" class="infobtn" data-info="${id}" aria-label="${label}" title="${label}" aria-haspopup="dialog">${infoIcon}</button>`;
+const infoDialog = (id, title, rows, link = '') => `<dialog class="info" id="info-${id}" aria-labelledby="info-${id}-title"><div class="stack"><h2 id="info-${id}-title">${title}</h2>
+      <ul class="list">${rows.map(([icon, name, text]) => `<li><span class="icons">${icon}</span><strong>${name}</strong><br><span class="small">${text}</span></li>`).join('')}</ul>${link}
+      <button type="button" class="primary" autofocus>Fermer</button></div></dialog>`;
+const bindInfo = () => $$('[data-info]').forEach((b) => {
+  const d = $(`#info-${b.dataset.info}`);
+  b.addEventListener('click', () => d.showModal());
+  d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('button')) d.close(); }); // à côté de la popup, ou « Fermer »
+});
+const duelInfo = () => infoButton('duels', 'Comment marchent les défis ?') + infoDialog('duels', 'Les défis', [
+  ['⚔️', 'Lancer', `Depuis la fiche d’un joueur, à 1 contre 1 ou 2 contre 2. Pas plus de ${DUEL_MAX} à la fois.`],
+  ['🏸', 'Jouer', 'Le défi est relevé dès que vous déclarez un match l’un contre l’autre. À 2 contre 2, chacun vient avec le partenaire de son choix.'],
+  ['⏳', `${DUEL_DAYS} jours`, 'Passé ce délai, le défi disparaît, sans pénalité.'],
+  ['🏅', 'À gagner', 'Deux badges, « Relève le gant » et « Fine lame ». Le match rapporte ses points habituels.'],
+  ['👀', 'Entre vous', 'Vous êtes seuls tous les deux à voir un défi en cours.'],
+]);
 const mateOptions = (c, not) => `<option value="">À trouver</option>${c.players.filter((p) => p.active && !not.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}`;
 /** Mes défis en cours, lancés ou reçus : les autres joueurs ne les voient pas. Un défi refusé ne reste affiché que pour son auteur. */
 function duelList(ctx, wanted = () => true) {
@@ -285,7 +302,7 @@ function duelCard(ctx, p) {
   const form = !me || mine ? '' : `<form id="defy" class="stack"><div class="seg sizes" role="group" aria-label="Nombre de joueurs">${[['', 'S', '1 contre 1'], ['2', 'D', '2 contre 2']].map(([k, d, l]) => `<button type="button" data-pairs="${k}" aria-pressed="${!k}">${discIcon(d)}<span>${l}</span></button>`).join('')}</div>
     <label id="mate" hidden>Mon partenaire<select name="mate">${mateOptions(c, [me.id, p.id])}</select><small>${esc(p.name)} choisira le sien.</small></label><p class="error" role="alert"></p><div class="row"><button class="primary">Lancer le défi</button></div></form>`;
   if (!list && !form && !mine) return '';
-  return `<section class="card stack duels" id="duels"><h2>⚔️ ${form ? `Défier ${esc(p.name)}` : 'Mes défis'}</h2>${list || (mine ? `<p class="soft">Aucun défi en cours. Pour en lancer un, ouvrez la fiche d’un <a href="#/club/${c.id}/joueurs">joueur</a>.</p>` : '')}${form}</section>`;
+  return `<section class="card stack duels" id="duels"><h2>⚔️ ${form ? `Défier ${esc(p.name)}` : 'Mes défis'}</h2>${duelInfo()}${list || (mine ? `<p class="soft">Aucun défi en cours. Pour en lancer un, ouvrez la fiche d’un <a href="#/club/${c.id}/joueurs">joueur</a>.</p>` : '')}${form}</section>`;
 }
 /** Face-à-face animé au lancement d'un défi. Il se ferme tout seul, ou d'un toucher ; rien si les animations sont réduites. */
 function clash(me, p) {
@@ -312,12 +329,13 @@ function board({ c, me, byId, body, reload }) {
   ranked.forEach((p, i) => { const q = ranked[i - 1]; p.rank = q && q.stats.points === p.stats.points ? q.rank : i + 1; });
   const nth = (p) => p.rank + (p.rank === 1 ? (p.gender === 'F' ? 're' : 'er') : 'e');
   const spot = (p, cls) => `<a class="${cls}" href="#/club/${c.id}/joueur/${p.id}">${mascot(p.id, { crown: p.rank === 1 })}<span>${esc(p.name)}${armedIcon(p)}</span><span class="step"><b>${p.stats.points}</b>${nth(p)}</span></a>`;
-  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Vous avez ${me.boosts.stock.length} bonus à jouer` : 'Vous avez un bonus à jouer'}</strong><br><span class="small">Activez-le avant votre prochain match.</span></span></a>` : ''}${duels ? `<section class="card stack duels"><h2>⚔️ Mes défis</h2>${duels}</section>` : ''}${filters(c)}
+  body.innerHTML = `${me?.boosts.stock.length && !me.boosts.armed ? `<a class="card boostcall" href="#/club/${c.id}/joueur/${me.id}">${me.boosts.stock.map((k) => `<span class="emoji">${boost(k).icon}</span>`).join('')}<span><strong>${me.boosts.stock.length > 1 ? `Vous avez ${me.boosts.stock.length} bonus à jouer` : 'Vous avez un bonus à jouer'}</strong><br><span class="small">Activez-le avant votre prochain match.</span></span></a>` : ''}${duels ? `<section class="card stack duels"><h2>⚔️ Mes défis</h2>${duelInfo()}${duels}</section>` : ''}${filters(c)}
     ${ranked.length >= 3 ? `<div class="podium">${spot(ranked[1], 'second')}${spot(ranked[0], 'first')}${spot(ranked[2], 'third')}<button type="button" id="share" aria-label="Partager le podium" title="Partager le podium">${shareIcon}</button></div>` : ''}
     ${ranked.length ? `<ol class="ranks">${ranked.slice(ranked.length >= 3 ? 3 : 0).map((p) => `<li class="${p === me ? 'me' : ''}"><a href="#/club/${c.id}/joueur/${p.id}"><span class="pos">${p.rank}</span>${mascot(p.id, { crown: p.rank === 1 })}<span><strong>${esc(p.name)}</strong>${armedIcon(p)} ${p.stats.streak >= 3 ? `<span class="hot">${p.stats.streak} victoires de suite</span>` : ''}<br><span class="small soft">${plural(p.stats.won, 'victoire')} en ${plural(p.stats.played, 'match')}, ${plural(won(p.badges).length, 'badge')}</span></span><span class="pts">${p.stats.points}</span></a></li>`).join('')}</ol>`
       : `<div class="card who">${mascot(4)}<div class="stack"><h2>Le court est vide !</h2><p class="soft">Aucun match sur cette période. Le premier qui joue prend la tête du classement.</p></div></div>`}`;
   onClick('[data-k]', async (b) => { view[b.dataset.k] = b.dataset.v; await reload(); });
   bindDuels({ c, me, reload });
+  bindInfo();
   onClick('#share', async () => {
     const subtitle = `${periodName(c)}, ${view.disc ? DISC[view.disc].toLowerCase() : 'toutes disciplines'}`;
     const image = await podiumImage({ club: c.name, subtitle, site: location.host, places: ranked.slice(0, 3).map((p) => ({ id: p.id, name: p.name, points: p.stats.points, rank: p.rank, label: nth(p) })) });
@@ -413,11 +431,9 @@ function player({ c, me, byId, body, reload }, pid) {
   const p = byId.get(Number(pid));
   if (!p) { body.innerHTML = '<p>Joueur introuvable.</p>'; return; }
   body.innerHTML = `<div class="card who">${mascot(p.id)}<div class="stack"><div><h2>${esc(p.name)}</h2>${minorTag(p)}<p>${level(p.season)}</p></div><div class="stats">${stat('Points', starIcon, p.stats.points)}${stat('Victoires', cupIcon, `${p.stats.won}/${p.stats.played}`)}<i class="br"></i>${[['s', 'simple'], ['d', 'double'], ['m', 'mixte']].map(([d, l]) => stat(`Cote en ${l}`, discIcon(d.toUpperCase()), showCote(p, d))).join('')}</div></div>
-      <button type="button" id="info" aria-label="À propos de ces chiffres" title="À propos de ces chiffres" aria-haspopup="dialog">${infoIcon}</button></div>
-    <dialog class="info" aria-labelledby="info-title"><div class="stack"><h2 id="info-title">Ces chiffres</h2>
-      <ul class="list">${[[starIcon, 'Points', 'Sur la période choisie dans le classement.'], [cupIcon, 'Victoires', 'Matchs gagnés sur matchs joués, sur la même période.'], [discIcon('S') + discIcon('D') + discIcon('M'), 'Cotes en simple, double et mixte', Math.max(p.at_s, p.at_d, p.at_m) ? `${p.verified ? 'Vérifiées' : 'Déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Lues au premier match.']].map(([icon, name, text]) => `<li><span class="icons">${icon}</span><strong>${name}</strong><br><span class="small">${text}</span></li>`).join('')}</ul>
-      ${p.linked ? `<a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : ''}
-      <button type="button" class="primary" autofocus>Fermer</button></div></dialog>
+      ${infoButton('stats', 'À propos de ces chiffres')}</div>
+    ${infoDialog('stats', 'Ces chiffres', [[starIcon, 'Points', 'Sur la période choisie dans le classement.'], [cupIcon, 'Victoires', 'Matchs gagnés sur matchs joués, sur la même période.'], [discIcon('S') + discIcon('D') + discIcon('M'), 'Cotes en simple, double et mixte', Math.max(p.at_s, p.at_d, p.at_m) ? `${p.verified ? 'Vérifiées' : 'Déclarées'}, du ${fmtDate(Math.max(p.at_s, p.at_d, p.at_m))}.` : 'Lues au premier match.']],
+      p.linked ? `<a href="${esc(ffbadLink(p))}" target="_blank" rel="noopener noreferrer">Voir sur MyFFBaD</a>` : '')}
     ${p.active ? duelCard({ c, me, byId }, p) : ''}
     ${p.active && !c.season.over ? boostCard(p, p === me, c.admin) : ''}
     ${p.medals.length ? `<section class="stack"><h2>${p.medals.length > 1 ? 'Médailles' : 'Médaille'} de saison</h2><ul class="badges">${p.medals.map((m) => `<li class="got">${podiumIcon(m.place)}<span><strong>${PODIUM[m.place]}</strong><span class="small">Saison ${m.season}, ${m.points.toLocaleString('fr-FR')} points</span></span></li>`).join('')}</ul></section>` : ''}
@@ -438,9 +454,7 @@ function player({ c, me, byId, body, reload }, pid) {
     toast(kind ? `${boost(kind).name} activé ! Vous avez 10 minutes pour changer d’avis.` : 'Bonus remis en réserve.');
     await reload();
   });
-  const info = $('dialog.info', body);
-  onClick('#info', () => info.showModal());
-  info.addEventListener('click', (e) => { if (e.target === info || e.target.closest('button')) info.close(); }); // à côté de la popup, ou « Fermer »
+  bindInfo();
   onClick('#switch', () => { setMe(c.id, null); location.hash = `#/club/${c.id}`; });
   onClick('#del', async () => { if (!confirm(`Retirer ${p.name} ? Ses matchs restent, sans son nom. C’est définitif.`)) return; await api('DELETE', `/clubs/${c.id}/players/${p.id}`); location.hash = `#/club/${c.id}/joueurs`; });
 }
