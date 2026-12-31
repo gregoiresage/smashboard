@@ -173,4 +173,4 @@ dialog .played { color: inherit; }
 /* Roi du terrain */
 .throne { position: relative; display: flex; align-items: center; gap: .9rem; padding: .8rem 3.2rem .8rem 1.1rem; } .throne > .mascot { width: 3.2rem; flex: none; }
 .duel p .disc { height: .9rem; width: auto; vertical-align: -.12em; margin-right: .15rem; }
-.finder .roster li { flex-wrap: nowrap; min-height: 3.7rem; } .finder .roster li > :first-child { min-width: 0; } .finder .roster li > :last-child { flex: none; }
+.finder .roster li { flex-wrap: nowrap; min-height: 3.7rem; } .finder .roster li > :first-child { min-width: 0; } .finder .roster li > :last-child { flex: none; min-width: 6rem; text-align: center; }
