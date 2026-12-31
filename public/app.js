@@ -1,5 +1,5 @@
 import { winProbability, pairCote, winPoints, lossPoints, BADGES, TIERS, REACTIONS, setError, matchKind, withBonus, WOMAN_BONUS, splitName, shortNames, BOOSTS, BOOST_LOCK, BOOST_MAX, BOOST_STOCK, pointsOf, DUEL_DAYS, DUEL_MAX, CROWN_DAYS } from '/scoring.js';
-import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon, infoIcon, crossIcon } from '/art.js';
+import { mascot, badgeIcon, discIcon, podiumIcon, shareIcon, starIcon, cupIcon, infoIcon, crossIcon, checkIcon } from '/art.js';
 import { podiumImage, shareImage } from '/podium.js';
 import { statsPage, bindStats } from '/stats.js';
 
@@ -268,7 +268,7 @@ const bindInfo = () => $$('[data-info]').forEach((b) => {
 });
 const duelInfo = () => infoButton('duels', 'Comment marchent les défis ?') + infoDialog('duels', 'Les défis', [
   ['⚔️', 'Lancer', `Depuis la fiche d’un joueur, à 1 contre 1 ou 2 contre 2. Pas plus de ${DUEL_MAX} à la fois.`],
-  ['🏸', 'Jouer', 'Le défi est relevé dès que vous déclarez un match l’un contre l’autre. À 2 contre 2, chacun vient avec le partenaire de son choix.'],
+  ['🏸', 'Jouer', 'Le défi est relevé dès que vous déclarez un match l’un contre l’autre. À 2 contre 2, chacun vient avec le partenaire de son choix. Le bouton ✓ ouvre la déclaration du match, ✕ annule le défi.'],
   ['⏳', `${DUEL_DAYS} jours`, 'Passé ce délai, le défi disparaît, sans pénalité.'],
   ['🏅', 'À gagner', 'Deux badges, « Relève le gant » et « Fine lame ». Le match rapporte ses points habituels.'],
   ['👀', 'Entre vous', 'Vous êtes seuls tous les deux à voir un défi en cours.'],
@@ -284,13 +284,12 @@ function duelList(ctx, wanted = () => true) {
   const item = (d) => {
     const days = Math.round((d.until - today) / 864e5), left = days > 1 ? `encore ${days} jours` : days ? 'jusqu’à demain' : 'dernier jour';
     const state = d.answer === 'yes' ? ', <strong>défi accepté</strong>' : d.answer === 'no' ? `, <strong>${esc(byId.get(d.to).name)} a répondu « pas cette fois »</strong>` : '';
-    const buttons = [
-      ...(d.to === me.id && !d.answer ? [`<button type="button" class="primary" data-duel="${d.id}" data-do="yes">Je relève !</button>`, `<button type="button" data-duel="${d.id}" data-do="no">Pas cette fois</button>`] : []),
-      ...((d.from === me.id ? d.answer !== 'no' : d.answer === 'yes') ? [`<a class="btn" href="#/club/${c.id}/match/defi${d.id}">Déclarer le match</a>`] : []),
+    const icons = [
+      ...((d.from === me.id ? d.answer !== 'no' : d.answer === 'yes') ? [`<a class="btn primary x" href="#/club/${c.id}/match/defi${d.id}" aria-label="Déclarer le match" title="Déclarer le match">${checkIcon}</a>`] : []),
       ...(d.from === me.id ? [`<button type="button" data-duel="${d.id}" data-do="cancel" class="x" aria-label="Annuler le défi" title="Annuler le défi">${crossIcon}</button>`] : []),
     ];
-    return `<li class="duel"><span class="faces">${mascot(d.from)}${mascot(d.to)}</span><div class="stack"><p><strong>${d.from === me.id ? `Tu as défié ${link(d.to)}` : `${link(d.from)} te défie`}</strong>${d.pairs ? teams(d) : ''}<br><span class="small soft">${d.pairs ? '2 contre 2' : '1 contre 1'}, ${left}${state}</span></p>
-      ${d.to === me.id && !d.answer && d.pairs ? `<label class="small">Mon partenaire<select data-mate="${d.id}">${mateOptions(c, [d.from, d.to, d.mate])}</select></label>` : ''}${buttons.length ? `<div class="row">${buttons.join('')}</div>` : ''}</div></li>`;
+    const reply = d.to === me.id && !d.answer ? `<div class="row reply">${d.pairs ? `<label class="small">Mon partenaire<select data-mate="${d.id}">${mateOptions(c, [d.from, d.to, d.mate])}</select></label>` : ''}<button type="button" class="primary" data-duel="${d.id}" data-do="yes">Je relève !</button><button type="button" data-duel="${d.id}" data-do="no">Pas cette fois</button></div>` : '';
+    return `<li class="duel">${mascot(d.from === me.id ? d.to : d.from)}<p><strong>${d.from === me.id ? `Tu as défié ${link(d.to)}` : `${link(d.from)} te défie`}</strong>${d.pairs ? teams(d) : ''}<br><span class="small soft"><span role="img" aria-label="${d.pairs ? '2 contre 2' : '1 contre 1'}" title="${d.pairs ? '2 contre 2' : '1 contre 1'}">${discIcon(d.pairs ? 'D' : 'S')}</span> ${left}${state}</span></p>${icons.length ? `<div class="icons">${icons.join('')}</div>` : ''}${reply}</li>`;
   };
   return list.length ? `<ul class="list">${list.map(item).join('')}</ul>` : '';
 }
