@@ -287,11 +287,22 @@ function duelCard(ctx, p) {
   if (!list && !form && !mine) return '';
   return `<section class="card stack duels" id="duels"><h2>⚔️ ${form ? `Défier ${esc(p.name)}` : 'Mes défis'}</h2>${list || (mine ? `<p class="soft">Aucun défi en cours. Pour en lancer un, ouvrez la fiche d’un <a href="#/club/${c.id}/joueurs">joueur</a>.</p>` : '')}${form}</section>`;
 }
+/** Face-à-face animé au lancement d'un défi. Il se ferme tout seul, ou d'un toucher ; rien si les animations sont réduites. */
+function clash(me, p) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const d = document.createElement('div');
+  d.className = 'clash';
+  d.setAttribute('aria-hidden', 'true'); // le message qui suit dit la même chose
+  d.innerHTML = `<div class="ring"><div class="left">${mascot(me.id)}<b>${esc(me.name)}</b></div><span class="swords">⚔️</span><div class="right">${mascot(p.id)}<b>${esc(p.name)}</b></div></div><strong>Défi lancé !</strong>`;
+  const end = () => { clearTimeout(timer); d.remove(); }, timer = setTimeout(end, 2400);
+  d.addEventListener('click', end);
+  document.body.append(d);
+}
 function bindDefy({ c, me, reload }, p) {
   if (!$('#defy')) return;
   let pairs = false;
   $$('[data-pairs]').forEach((b) => b.addEventListener('click', () => { pairs = !!b.dataset.pairs; $$('[data-pairs]').forEach((x) => x.setAttribute('aria-pressed', x === b)); $('#mate').hidden = !pairs; }));
-  onSubmit($('#defy'), async (f) => { await api('POST', `/clubs/${c.id}/duels`, { me: me.id, to: p.id, pairs, mate: f.mate }); toast(`${p.name} est au défi ! Vous avez ${DUEL_DAYS} jours.`); await reload(); });
+  onSubmit($('#defy'), async (f) => { await api('POST', `/clubs/${c.id}/duels`, { me: me.id, to: p.id, pairs, mate: f.mate }); clash(me, p); toast(`${p.name} est au défi ! Vous avez ${DUEL_DAYS} jours.`); await reload(); });
 }
 const duelLine = (m, byId) => (m.duels || []).map((d) => `<span class="played">⚔️ Défi relevé : ${esc(byId.get(d.from).name)} contre ${esc(byId.get(d.to).name)}</span>`).join('');
 
