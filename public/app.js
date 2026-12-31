@@ -89,11 +89,13 @@ async function bindFinder(c, pick, { known = false, link = false } = {}) {
   const input = $('input', root), info = $('p', root), error = $('.error', root), out = $('ul', root);
   let list;
   try { ({ players: list } = await api('GET', `/clubs/${c.id}/ffbad/roster`)); } catch (e) { info.textContent = ''; error.textContent = e.message; return; }
+  // « Je n'y suis pas » : les mineurs sont cachés ; ceux déjà au club figurent dans la liste du dessus
+  if (known) list = list.filter((p) => p.minor !== 'yes');
   const show = () => {
     const words = plain(input.value).split(/\s+/).filter(Boolean), found = list.filter((p) => words.every((w) => plain(p.name).includes(w)));
     // un mineur ne peut pas être ajouté ; relier une fiche qui existe déjà reste possible
     const barred = (p) => p.minor === 'yes' && !p.known && !link;
-    info.textContent = found.length ? plural(found.length, 'joueur') + (found.some(barred) ? '. Les joueurs mineurs ne peuvent pas être ajoutés.' : '') : `Personne à ce nom dans la liste du club sur MyFFBaD. Nouveau licencié ? ${c.admin ? 'Resynchronise la liste dans les réglages.' : 'Demande au créateur du club de resynchroniser la liste.'}`;
+    info.textContent = found.length ? plural(found.length, 'joueur') + (found.some(barred) ? '. Les joueurs mineurs ne peuvent pas être ajoutés.' : '') : `Personne à ce nom dans la liste du club sur MyFFBaD. Nouveau licencié ? ${c.admin ? 'Resynchronise la liste dans les réglages.' : 'Demande au créateur du club de resynchroniser la liste.'}${known ? ' Les joueurs mineurs n’y figurent pas : ils ne peuvent pas être ajoutés.' : ''}`;
     out.innerHTML = found.map((p) => `<li class="row between"><span><strong>${esc(p.name)}</strong>${minorTag(p)}</span>${p.known && !known ? '<span class="small soft">Déjà ajouté</span>' : `<button type="button" ${barred(p) ? 'disabled' : `data-hit="${esc(p.ffbad_id)}"`}>${out.dataset.action}</button>`}</li>`).join('');
   };
   input.addEventListener('input', show);
