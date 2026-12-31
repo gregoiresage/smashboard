@@ -180,7 +180,7 @@ async function club(id, tab = '', arg) {
   const me = byId.get(meIn(id));
   if (tab === 'moi' || (!me && !watching && tab !== 'reglages')) return whoAmI(c, tab === 'moi');
   $('#nav').innerHTML = me ? `<a href="#/club/${id}/joueur/${me.id}">${esc(me.name)}${mascot(me.id)}</a>` : '';
-  main.innerHTML = `<div class="row between"><div><h1>${esc(c.name)}</h1><p class="soft">${esc(c.city)}, ${plural(c.count, 'joueur')}</p></div>
+  main.innerHTML = `<div class="row between"><div><h1>${esc(c.name)}</h1><p class="soft">${plural(c.count, 'joueur')}</p></div>
       ${tab === 'match' ? '' : me ? `<a class="btn primary declare" href="#/club/${id}/match">Déclarer un match</a>` : `<a class="btn declare" href="#/club/${id}/moi">Choisir mon nom</a>`}</div>
     <nav class="tabs" aria-label="Club">${TABS.map(([t, l]) => `<a href="#/club/${id}${t && '/' + t}" ${t === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav><div id="body" class="stack"></div>`;
   const ctx = { c, me, byId, body: $('#body'), reload: () => club(id, tab, arg) };
